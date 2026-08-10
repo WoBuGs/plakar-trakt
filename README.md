@@ -15,7 +15,13 @@ even daily backups nearly free.
 - Go ≥ 1.25 (to build)
 - A Trakt API application: create one at
   <https://trakt.tv/oauth/applications> (any redirect URI works — the device
-  flow ignores it) and note the client id and secret.
+  flow ignores it) and note the client id and secret. **Since July 2026,
+  creating a new API application requires [Trakt VIP](https://trakt.tv/vip)**
+  — only the app *creator* needs VIP, not the accounts that authorize it, and
+  using the API itself stays free. Note that developers have reported
+  pre-existing applications disappearing, and that free accounts are limited
+  to one connected app at a time, which authorizing this connector may count
+  toward.
 
 ## Install
 
