@@ -18,6 +18,16 @@ func TestParseConfigDefaultsTokenFileToUserConfigDir(t *testing.T) {
 	}
 }
 
+func TestParseConfigHistoryRestoreOffByDefault(t *testing.T) {
+	cfg, err := ParseConfig(map[string]string{"location": "trakt://me", "token_file": "/tmp/t.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RestoreHistory {
+		t.Error("RestoreHistory must default to false (append-only endpoint, duplicate plays)")
+	}
+}
+
 func TestParseConfigRejectsForeignProfiles(t *testing.T) {
 	for _, loc := range []string{"trakt://someoneelse", "http://api.trakt.tv", "trakt://me/extra"} {
 		if _, err := ParseConfig(map[string]string{"location": loc, "token_file": "/tmp/t.json"}); err == nil {

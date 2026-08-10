@@ -33,8 +33,9 @@ type Config struct {
 	APIURL string
 	// Limit is the page size for paginated GET endpoints.
 	Limit int
-	// RestoreHistory gates the (append-only, duplicate-prone) restore of
-	// /sync/history by the exporter.
+	// RestoreHistory gates the restore of /sync/history by the exporter.
+	// Off by default: Trakt's history endpoint is append-only, so restoring
+	// into an account that already has plays would duplicate them.
 	RestoreHistory bool
 	// GetRPS / PostRPS override the request rates (tests only; 0 = defaults).
 	GetRPS  float64
@@ -61,7 +62,7 @@ func ParseConfig(config map[string]string) (*Config, error) {
 		ClientSecret:   config["client_secret"],
 		APIURL:         config["api_url"],
 		Limit:          DefaultPageLimit,
-		RestoreHistory: true,
+		RestoreHistory: false,
 	}
 
 	location := config["location"]

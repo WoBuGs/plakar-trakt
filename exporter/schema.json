@@ -30,7 +30,7 @@
     "restore_history": {
       "type": "string",
       "pattern": "^(true|false|1|0)$",
-      "description": "Restore watch history (append-only on Trakt's side: restoring into a non-empty account duplicates plays). Default true."
+      "description": "Restore watch history. Off by default: the endpoint is append-only, restoring into a non-empty account duplicates plays."
     }
   }
 }

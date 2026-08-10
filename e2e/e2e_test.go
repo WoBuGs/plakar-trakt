@@ -44,9 +44,10 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := map[string]string{
-		"location":   "trakt://me",
-		"token_file": tokenFile,
-		"api_url":    srv.URL,
+		"location":        "trakt://me",
+		"token_file":      tokenFile,
+		"api_url":         srv.URL,
+		"restore_history": "true", // the round trip asserts the history push
 	}
 	ctx := context.Background()
 

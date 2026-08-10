@@ -91,7 +91,7 @@ What gets pushed back, batched and throttled to Trakt's 1 write/second limit:
 
 | Snapshot file | Endpoint |
 |---|---|
-| `/sync/history/*.json` | `POST /sync/history` |
+| `/sync/history/*.json` | `POST /sync/history` (only with `restore_history=true`) |
 | `/sync/collection/{movies,shows}.json` | `POST /sync/collection` |
 | `/sync/ratings.json` | `POST /sync/ratings` |
 | `/sync/watchlist.json` | `POST /sync/watchlist` |
@@ -105,11 +105,11 @@ readable in the snapshot).
 
 > **⚠️ Restore semantics.** Trakt's write endpoints are **additive**: a
 > restore never deletes anything, and restoring history into an account that
-> already has plays **duplicates them**. Restore into a fresh account, or
-> disable the history push with `restore_history=false` on the destination:
+> already has plays **duplicates them**. The history push is therefore **off
+> by default** — enable it only when restoring into a fresh or wiped account:
 >
 > ```console
-> $ plakar destination add myTraktDst trakt://me restore_history=false
+> $ plakar destination add myTraktDst trakt://me restore_history=true
 > ```
 
 ## Configuration reference
@@ -119,7 +119,7 @@ readable in the snapshot).
 | `token_file` | no | `~/.config/plakar-trakt/token.json` | Token state file written by `trakt-auth login` |
 | `client_id` / `client_secret` | no | from token file | Override the stored client credentials |
 | `limit` | no | `100` | Page size for paginated GET endpoints |
-| `restore_history` | no | `true` | Exporter only: push watch history on restore |
+| `restore_history` | no | `false` | Exporter only: push watch history on restore (duplicates plays on a non-empty account) |
 | `api_url` | no | `https://api.trakt.tv` | API base URL (testing) |
 
 The only supported location is `trakt://me` (the authenticated profile).
