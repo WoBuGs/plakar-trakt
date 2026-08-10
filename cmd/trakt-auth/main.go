@@ -1,0 +1,137 @@
+// Command trakt-auth bootstraps and inspects the OAuth token state file used
+// by the plakar-trakt importer/exporter. The plugins themselves speak gRPC on
+// stdin/stdout and cannot interact with a terminal, so the initial device-flow
+// authorization lives in this separate CLI.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"time"
+
+	"github.com/wobugs/plakar-trakt/trakt"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "trakt-auth:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `usage:
+  trakt-auth login   --client-id ID --client-secret SECRET --token-file PATH [--api-url URL]
+  trakt-auth status  --token-file PATH [--api-url URL]
+  trakt-auth refresh --token-file PATH [--api-url URL]
+
+login    authorize this machine via the Trakt device flow and write the token file
+status   show the authenticated user and token expiry
+refresh  force one token rotation (mostly for testing the refresh chain)
+
+Create an application at https://trakt.tv/oauth/applications to obtain a
+client id and secret (any redirect URI works, the device flow ignores it).
+`)
+}
+
+func run() error {
+	if len(os.Args) < 2 {
+		usage()
+		return fmt.Errorf("missing subcommand")
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	fs.Usage = usage
+	clientID := fs.String("client-id", "", "Trakt application client id")
+	clientSecret := fs.String("client-secret", "", "Trakt application client secret")
+	tokenFile := fs.String("token-file", "", "path of the token state file")
+	apiURL := fs.String("api-url", trakt.DefaultBase, "Trakt API base URL")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *tokenFile == "" {
+		usage()
+		return fmt.Errorf("--token-file is required")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	hc := &http.Client{Timeout: 60 * time.Second}
+	store := &trakt.TokenStore{Path: *tokenFile, Base: *apiURL, HC: hc}
+
+	switch cmd {
+	case "login":
+		return login(ctx, hc, store, *apiURL, *clientID, *clientSecret)
+	case "status":
+		return status(ctx, store)
+	case "refresh":
+		if _, err := store.EnsureFresh(ctx, true); err != nil {
+			return err
+		}
+		fmt.Println("token rotated")
+		return status(ctx, store)
+	default:
+		usage()
+		return fmt.Errorf("unknown subcommand %q", cmd)
+	}
+}
+
+func login(ctx context.Context, hc *http.Client, store *trakt.TokenStore, apiURL, clientID, clientSecret string) error {
+	if clientID == "" || clientSecret == "" {
+		usage()
+		return fmt.Errorf("--client-id and --client-secret are required for login")
+	}
+	if err := os.MkdirAll(filepath.Dir(store.Path), 0o700); err != nil {
+		return err
+	}
+
+	dc, err := trakt.RequestDeviceCode(ctx, hc, apiURL, clientID)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Go to %s and enter code: %s\n", dc.VerificationURL, dc.UserCode)
+	fmt.Printf("Waiting for authorization... (expires in %s, polling every %ds)\n",
+		(time.Duration(dc.ExpiresIn) * time.Second).Round(time.Minute), dc.Interval)
+
+	tok, err := trakt.PollDeviceToken(ctx, hc, apiURL, clientID, clientSecret, dc)
+	if err != nil {
+		return err
+	}
+	if err := store.Save(tok); err != nil {
+		return err
+	}
+
+	user, err := whoami(ctx, store)
+	if err != nil {
+		return fmt.Errorf("token written to %s but verification failed: %w", store.Path, err)
+	}
+	fmt.Printf("Authorized as %s. Token written to %s (mode 0600).\n", user, store.Path)
+	return nil
+}
+
+func status(ctx context.Context, store *trakt.TokenStore) error {
+	tok, err := store.Load()
+	if err != nil {
+		return err
+	}
+	user, err := whoami(ctx, store)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("user:       %s\n", user)
+	fmt.Printf("expires:    %s (in %s)\n", tok.ExpiresAt().Format(time.RFC3339), time.Until(tok.ExpiresAt()).Round(time.Minute))
+	fmt.Printf("refreshed:  after %s\n", tok.ExpiresAt().Add(-trakt.RefreshMargin).Format(time.RFC3339))
+	return nil
+}
+
+func whoami(ctx context.Context, store *trakt.TokenStore) (string, error) {
+	c := trakt.NewClient(&trakt.Config{APIURL: store.Base, TokenFile: store.Path})
+	return c.Ping(ctx)
+}
