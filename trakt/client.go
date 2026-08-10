@@ -34,15 +34,22 @@ type Client struct {
 
 func NewClient(cfg *Config) *Client {
 	hc := &http.Client{Timeout: 60 * time.Second}
+	// Authed GET budget is 1000/5min; 3/s keeps a full-profile backup fast
+	// while staying well inside it. POST/PUT/DELETE are hard-limited to 1/s.
+	getRPS, postRPS := 3.0, 1.0
+	if cfg.GetRPS > 0 {
+		getRPS = cfg.GetRPS
+	}
+	if cfg.PostRPS > 0 {
+		postRPS = cfg.PostRPS
+	}
 	return &Client{
-		base:  cfg.APIURL,
-		hc:    hc,
-		store: &TokenStore{Path: cfg.TokenFile, Base: cfg.APIURL, HC: hc},
-		ua:    "plakar-trakt/" + Version + " (+https://github.com/wobugs/plakar-trakt)",
-		// Authed GET budget is 1000/5min; 3/s keeps a full-profile backup fast
-		// while staying well inside it. POST/PUT/DELETE are hard-limited to 1/s.
-		getLim:  rate.NewLimiter(rate.Limit(3), 3),
-		postLim: rate.NewLimiter(rate.Every(time.Second), 1),
+		base:    cfg.APIURL,
+		hc:      hc,
+		store:   &TokenStore{Path: cfg.TokenFile, Base: cfg.APIURL, HC: hc},
+		ua:      "plakar-trakt/" + Version + " (+https://github.com/wobugs/plakar-trakt)",
+		getLim:  rate.NewLimiter(rate.Limit(getRPS), 3),
+		postLim: rate.NewLimiter(rate.Limit(postRPS), 1),
 	}
 }
 

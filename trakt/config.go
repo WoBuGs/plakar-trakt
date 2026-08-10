@@ -34,6 +34,9 @@ type Config struct {
 	// RestoreHistory gates the (append-only, duplicate-prone) restore of
 	// /sync/history by the exporter.
 	RestoreHistory bool
+	// GetRPS / PostRPS override the request rates (tests only; 0 = defaults).
+	GetRPS  float64
+	PostRPS float64
 }
 
 // ParseConfig validates the connector config map. Only the "me" profile is

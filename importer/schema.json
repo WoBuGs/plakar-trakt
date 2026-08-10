@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Plakar Trakt Importer Connector Config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["location", "token_file"],
+  "properties": {
+    "location": {
+      "type": "string",
+      "pattern": "^trakt://(me)?/?$",
+      "description": "Location URI; only trakt://me is supported."
+    },
+    "token_file": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path of the OAuth token state file written by trakt-auth login."
+    },
+    "client_id": {
+      "type": "string",
+      "description": "Override the client id stored in the token file."
+    },
+    "client_secret": {
+      "type": "string",
+      "description": "Override the client secret stored in the token file."
+    },
+    "api_url": {
+      "type": "string",
+      "description": "Override the API base URL (testing)."
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "Page size for paginated endpoints (default 100)."
+    }
+  }
+}
