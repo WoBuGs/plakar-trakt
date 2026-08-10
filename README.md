@@ -1,0 +1,159 @@
+# plakar-trakt
+
+A [Plakar](https://plakar.io) integration that backs up — and restores — a
+[Trakt.tv](https://trakt.tv) user profile: watch history, ratings, watchlist,
+favorites, collection, personal lists, comments, notes, likes, hidden items,
+social graph, settings and stats.
+
+Each backup is a Plakar snapshot of small, deterministic JSON files (one per
+API endpoint, watch history split by year), so Plakar's deduplication keeps
+even daily backups nearly free.
+
+## Requirements
+
+- Plakar ≥ v1.1.4
+- Go ≥ 1.25 (to build)
+- A Trakt API application: create one at
+  <https://trakt.tv/oauth/applications> (any redirect URI works — the device
+  flow ignores it) and note the client id and secret.
+
+## Install
+
+```console
+$ git clone https://github.com/wobugs/plakar-trakt
+$ cd plakar-trakt
+$ make install        # builds, packages (.ptar) and runs `plakar pkg add`
+$ plakar pkg show
+trakt@v0.1.0
+```
+
+## Authorize
+
+The plugins cannot interact with a terminal, so the initial OAuth device-flow
+authorization is done by the separate `trakt-auth` CLI (built by `make build`):
+
+```console
+$ sudo ./trakt-auth login \
+      --client-id     <id> \
+      --client-secret <secret> \
+      --token-file    /etc/plakar/trakt/token.json
+Go to https://trakt.tv/activate and enter code: 1A2B3C4D
+Waiting for authorization... (expires in 10m, polling every 5s)
+Authorized as <username>. Token written to /etc/plakar/trakt/token.json (mode 0600).
+```
+
+The token file is self-contained (it also stores the client credentials), so
+no secret ever appears in the Plakar source configuration.
+
+**Token lifecycle.** Trakt access tokens live 7 days and refresh tokens are
+single-use. The connector refreshes the token automatically ~48 h before
+expiry, rewriting the file atomically under a lock, so a scheduled backup that
+runs at least once a week keeps the chain alive forever. If backups stop for
+longer and the token expires, re-run `trakt-auth login`. `trakt-auth status`
+shows the current user and expiry.
+
+## Back up
+
+```console
+$ plakar source add myTrakt trakt://me token_file=/etc/plakar/trakt/token.json
+$ plakar at /var/backups backup @myTrakt
+```
+
+Snapshot layout:
+
+```
+/settings.json /stats.json /last_activities.json
+/sync/history/<year>.json          # split by year of watched_at; past years
+                                   # are byte-identical between snapshots
+/sync/watched/{movies,shows}.json
+/sync/collection/{movies,shows}.json
+/sync/{ratings,watchlist,favorites,playback}.json
+/lists/<slug>/{list.json,items.json}
+/social/{followers,following,friends}.json
+/comments.json /notes.json /likes.json
+/hidden/{calendar,progress_watched,progress_collected,recommendations,comments}.json
+```
+
+A failing endpoint is reported as an error on that one file; the rest of the
+profile is still backed up. Empty sections are stored as `[]`.
+
+## Restore
+
+```console
+$ plakar destination add myTraktDst trakt://me token_file=/etc/plakar/trakt/token.json
+$ plakar at /var/backups restore -to @myTraktDst <snapshot>
+```
+
+What gets pushed back, batched and throttled to Trakt's 1 write/second limit:
+
+| Snapshot file | Endpoint |
+|---|---|
+| `/sync/history/*.json` | `POST /sync/history` |
+| `/sync/collection/{movies,shows}.json` | `POST /sync/collection` |
+| `/sync/ratings.json` | `POST /sync/ratings` |
+| `/sync/watchlist.json` | `POST /sync/watchlist` |
+| `/sync/favorites.json` | `POST /sync/favorites` |
+| `/lists/<slug>/list.json` | `POST /users/me/lists` (skipped if a list with the same slug or name exists — its id is reused) |
+| `/lists/<slug>/items.json` | `POST /users/me/lists/<id>/items` |
+
+Settings, stats, watched aggregates, playback, social graph, comments, notes,
+likes and hidden items have no bulk-write API and are skipped (they remain
+readable in the snapshot).
+
+> **⚠️ Restore semantics.** Trakt's write endpoints are **additive**: a
+> restore never deletes anything, and restoring history into an account that
+> already has plays **duplicates them**. Restore into a fresh account, or
+> disable the history push with `restore_history=false` on the destination:
+>
+> ```console
+> $ plakar destination add myTraktDst trakt://me token_file=... restore_history=false
+> ```
+
+## Configuration reference
+
+| Key | Required | Default | Description |
+|---|---|---|---|
+| `token_file` | yes | — | Token state file written by `trakt-auth login` |
+| `client_id` / `client_secret` | no | from token file | Override the stored client credentials |
+| `limit` | no | `100` | Page size for paginated GET endpoints |
+| `restore_history` | no | `true` | Exporter only: push watch history on restore |
+| `api_url` | no | `https://api.trakt.tv` | API base URL (testing) |
+
+The only supported location is `trakt://me` (the authenticated profile).
+
+## Scheduling example (systemd)
+
+```ini
+# /etc/systemd/system/plakar-backup-trakt.service
+[Unit]
+Description=Plakar backup of the Trakt profile
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/plakar at /var/backups backup @myTrakt
+
+# /etc/systemd/system/plakar-backup-trakt.timer
+[Timer]
+OnCalendar=weekly
+Persistent=true
+```
+
+Weekly is enough to keep the 7-day token refreshed (the connector renews it
+48 h before expiry on every run).
+
+## Development
+
+```console
+$ make test                # unit tests (mocked API, no network)
+$ make e2e                 # in-process backup→restore round trip
+$ go run ./e2e/mock        # standalone fake Trakt API for manual plugin tests
+$ make reinstall           # rebuild + repackage + reinstall into plakar
+```
+
+Rate limiting: authenticated GETs are capped at 3/s (Trakt allows 1000 per
+5 minutes), writes at 1/s, with automatic handling of `429 Retry-After` and a
+single token refresh + retry on `401`.
+
+## License
+
+ISC — see [LICENSE](LICENSE).
