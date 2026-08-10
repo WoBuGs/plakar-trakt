@@ -112,6 +112,25 @@ readable in the snapshot).
 > $ plakar destination add myTraktDst trakt://me restore_history=true
 > ```
 
+The two supported use cases are therefore:
+
+1. **Recover deleted info** — restore into your live account with the default
+   settings: ratings, watchlist, favorites, collection and lists are merged
+   back, history is left alone.
+2. **Rebuild a blank account** — restore into a fresh (or wiped) account with
+   `restore_history=true` to get everything back, plays included.
+
+### v2 idea: exact restore (`restore_mode=replace`)
+
+Trakt also exposes removal endpoints (`POST /sync/*/remove`,
+`POST /users/me/lists/{id}/items/remove`, `DELETE /users/me/lists/{id}`), and
+snapshots store the id of every individual play. A future `restore_mode=replace`
+could diff the live account against the snapshot and remove the surplus before
+adding what is missing — an exact, idempotent restore that would make the
+`restore_history` guard unnecessary. Deliberately out of scope for now: it is
+a destructive operation, and at 1 write/second a full replace of a large
+account would take several minutes.
+
 ## Configuration reference
 
 | Key | Required | Default | Description |
