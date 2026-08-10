@@ -33,17 +33,16 @@ The plugins cannot interact with a terminal, so the initial OAuth device-flow
 authorization is done by the separate `trakt-auth` CLI (built by `make build`):
 
 ```console
-$ sudo ./trakt-auth login \
-      --client-id     <id> \
-      --client-secret <secret> \
-      --token-file    /etc/plakar/trakt/token.json
+$ ./trakt-auth login --client-id <id> --client-secret <secret>
 Go to https://trakt.tv/activate and enter code: 1A2B3C4D
 Waiting for authorization... (expires in 10m, polling every 5s)
-Authorized as <username>. Token written to /etc/plakar/trakt/token.json (mode 0600).
+Authorized as <username>. Token written to /home/you/.config/plakar-trakt/token.json (mode 0600).
 ```
 
-The token file is self-contained (it also stores the client credentials), so
-no secret ever appears in the Plakar source configuration.
+The token lands in `~/.config/plakar-trakt/token.json` by default
+(`$XDG_CONFIG_HOME` is honored); pass `--token-file` to put it elsewhere.
+It is self-contained (it also stores the client credentials), so no secret
+ever appears in the Plakar source configuration.
 
 **Token lifecycle.** Trakt access tokens live 7 days and refresh tokens are
 single-use. The connector refreshes the token automatically ~48 h before
@@ -55,9 +54,13 @@ shows the current user and expiry.
 ## Back up
 
 ```console
-$ plakar source add myTrakt trakt://me token_file=/etc/plakar/trakt/token.json
+$ plakar source add myTrakt trakt://me
 $ plakar at /var/backups backup @myTrakt
 ```
+
+The source must run as the user owning the token file (add
+`token_file=/path/to/token.json` if it lives elsewhere — the file must stay
+**writable**, the connector rewrites it on every token rotation).
 
 Snapshot layout:
 
@@ -80,7 +83,7 @@ profile is still backed up. Empty sections are stored as `[]`.
 ## Restore
 
 ```console
-$ plakar destination add myTraktDst trakt://me token_file=/etc/plakar/trakt/token.json
+$ plakar destination add myTraktDst trakt://me
 $ plakar at /var/backups restore -to @myTraktDst <snapshot>
 ```
 
@@ -106,14 +109,14 @@ readable in the snapshot).
 > disable the history push with `restore_history=false` on the destination:
 >
 > ```console
-> $ plakar destination add myTraktDst trakt://me token_file=... restore_history=false
+> $ plakar destination add myTraktDst trakt://me restore_history=false
 > ```
 
 ## Configuration reference
 
 | Key | Required | Default | Description |
 |---|---|---|---|
-| `token_file` | yes | — | Token state file written by `trakt-auth login` |
+| `token_file` | no | `~/.config/plakar-trakt/token.json` | Token state file written by `trakt-auth login` |
 | `client_id` / `client_secret` | no | from token file | Override the stored client credentials |
 | `limit` | no | `100` | Page size for paginated GET endpoints |
 | `restore_history` | no | `true` | Exporter only: push watch history on restore |
@@ -123,8 +126,10 @@ The only supported location is `trakt://me` (the authenticated profile).
 
 ## Scheduling example (systemd)
 
+A user timer keeps everything in the user's home:
+
 ```ini
-# /etc/systemd/system/plakar-backup-trakt.service
+# ~/.config/systemd/user/plakar-backup-trakt.service
 [Unit]
 Description=Plakar backup of the Trakt profile
 
@@ -132,14 +137,25 @@ Description=Plakar backup of the Trakt profile
 Type=oneshot
 ExecStart=/usr/bin/plakar at /var/backups backup @myTrakt
 
-# /etc/systemd/system/plakar-backup-trakt.timer
+# ~/.config/systemd/user/plakar-backup-trakt.timer
 [Timer]
 OnCalendar=weekly
 Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```console
+$ systemctl --user enable --now plakar-backup-trakt.timer
+$ loginctl enable-linger $USER    # run even when logged out
 ```
 
 Weekly is enough to keep the 7-day token refreshed (the connector renews it
-48 h before expiry on every run).
+48 h before expiry on every run). For a system-level deployment running as
+root, authorize with e.g.
+`sudo trakt-auth login ... --token-file /etc/plakar/trakt/token.json` and add
+`token_file=/etc/plakar/trakt/token.json` to the source.
 
 ## Development
 

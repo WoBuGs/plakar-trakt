@@ -3,6 +3,8 @@ package trakt
 import (
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 )
 
@@ -39,6 +41,16 @@ type Config struct {
 	PostRPS float64
 }
 
+// DefaultTokenFile returns the per-user default token path,
+// $XDG_CONFIG_HOME/plakar-trakt/token.json (~/.config/plakar-trakt/token.json).
+func DefaultTokenFile() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve the user config dir (set token_file explicitly): %w", err)
+	}
+	return filepath.Join(dir, "plakar-trakt", "token.json"), nil
+}
+
 // ParseConfig validates the connector config map. Only the "me" profile is
 // supported as a location in v1: bare "trakt://" is normalized to "trakt://me".
 func ParseConfig(config map[string]string) (*Config, error) {
@@ -67,7 +79,11 @@ func ParseConfig(config map[string]string) (*Config, error) {
 	}
 
 	if cfg.TokenFile == "" {
-		return nil, fmt.Errorf("missing required config key token_file (run trakt-auth login to create it)")
+		def, err := DefaultTokenFile()
+		if err != nil {
+			return nil, err
+		}
+		cfg.TokenFile = def
 	}
 	if cfg.APIURL == "" {
 		cfg.APIURL = DefaultBase

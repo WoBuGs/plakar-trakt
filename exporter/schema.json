@@ -3,7 +3,7 @@
   "title": "Plakar Trakt Exporter Connector Config",
   "type": "object",
   "additionalProperties": false,
-  "required": ["location", "token_file"],
+  "required": ["location"],
   "properties": {
     "location": {
       "type": "string",

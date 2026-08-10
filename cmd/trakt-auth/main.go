@@ -26,13 +26,15 @@ func main() {
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `usage:
-  trakt-auth login   --client-id ID --client-secret SECRET --token-file PATH [--api-url URL]
-  trakt-auth status  --token-file PATH [--api-url URL]
-  trakt-auth refresh --token-file PATH [--api-url URL]
+  trakt-auth login   --client-id ID --client-secret SECRET [--token-file PATH] [--api-url URL]
+  trakt-auth status  [--token-file PATH] [--api-url URL]
+  trakt-auth refresh [--token-file PATH] [--api-url URL]
 
 login    authorize this machine via the Trakt device flow and write the token file
 status   show the authenticated user and token expiry
 refresh  force one token rotation (mostly for testing the refresh chain)
+
+The token file defaults to ~/.config/plakar-trakt/token.json.
 
 Create an application at https://trakt.tv/oauth/applications to obtain a
 client id and secret (any redirect URI works, the device flow ignores it).
@@ -50,14 +52,17 @@ func run() error {
 	fs.Usage = usage
 	clientID := fs.String("client-id", "", "Trakt application client id")
 	clientSecret := fs.String("client-secret", "", "Trakt application client secret")
-	tokenFile := fs.String("token-file", "", "path of the token state file")
+	tokenFile := fs.String("token-file", "", "path of the token state file (default ~/.config/plakar-trakt/token.json)")
 	apiURL := fs.String("api-url", trakt.DefaultBase, "Trakt API base URL")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *tokenFile == "" {
-		usage()
-		return fmt.Errorf("--token-file is required")
+		def, err := trakt.DefaultTokenFile()
+		if err != nil {
+			return err
+		}
+		*tokenFile = def
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
