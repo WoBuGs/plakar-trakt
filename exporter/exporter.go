@@ -1,10 +1,20 @@
 // Package exporter implements the plakar exporter that restores a snapshot
-// back to a Trakt.tv profile. Restores are additive: Trakt's sync endpoints
-// only add items, nothing is ever deleted.
+// back to a Trakt.tv profile.
+//
+// Records are parsed and queued as they arrive (each acked individually),
+// then everything is flushed once the stream ends: sync batches first, then
+// lists (create before items). Trakt's write endpoints are additive — nothing
+// is ever deleted, and restoring history into a non-empty account duplicates
+// plays, which is why restore_history can be turned off.
 package exporter
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"sort"
 
 	"github.com/PlakarKorp/kloset/connectors"
 	exp "github.com/PlakarKorp/kloset/connectors/exporter"
@@ -13,9 +23,21 @@ import (
 	"github.com/wobugs/plakar-trakt/trakt"
 )
 
+// maxBatch bounds the number of items in one POST body. Trakt accepts large
+// arrays; 1000 keeps bodies small while needing few requests (1/s limit).
+const maxBatch = 1000
+
+type pendingList struct {
+	meta  json.RawMessage
+	items []json.RawMessage
+}
+
 type Exporter struct {
 	cfg    *trakt.Config
 	client *trakt.Client
+
+	sync  map[string]batch // POST endpoint → accumulated entries
+	lists map[string]*pendingList
 }
 
 func init() {
@@ -27,7 +49,12 @@ func NewExporter(ctx context.Context, opts *connectors.Options, proto string, co
 	if err != nil {
 		return nil, err
 	}
-	return &Exporter{cfg: cfg, client: trakt.NewClient(cfg)}, nil
+	return &Exporter{
+		cfg:    cfg,
+		client: trakt.NewClient(cfg),
+		sync:   map[string]batch{},
+		lists:  map[string]*pendingList{},
+	}, nil
 }
 
 func (e *Exporter) Root() string          { return "/" }
@@ -44,9 +71,191 @@ func (e *Exporter) Close(ctx context.Context) error { return nil }
 
 func (e *Exporter) Export(ctx context.Context, records <-chan *connectors.Record, results chan<- *connectors.Result) error {
 	defer close(results)
-	// Filled in by the restore mapping (see transform.go).
+
 	for record := range records {
+		if record.Err != nil || record.IsXattr || record.Reader == nil || record.FileInfo.Lmode.IsDir() {
+			results <- record.Ok()
+			continue
+		}
+		if err := e.queue(record.Pathname, record.Reader); err != nil {
+			results <- record.Error(err)
+			continue
+		}
 		results <- record.Ok()
+	}
+
+	return e.flush(ctx)
+}
+
+// queue parses one snapshot file into the accumulators.
+func (e *Exporter) queue(pathname string, r io.Reader) error {
+	kind, arg := route(pathname)
+	if kind == kindSkip {
+		fmt.Fprintf(os.Stderr, "trakt: %s: not restorable, skipped\n", pathname)
+		return nil
+	}
+	if kind == kindHistory && !e.cfg.RestoreHistory {
+		fmt.Fprintf(os.Stderr, "trakt: %s: skipped (restore_history=false)\n", pathname)
+		return nil
+	}
+
+	data, err := io.ReadAll(io.LimitReader(r, 256<<20))
+	if err != nil {
+		return err
+	}
+
+	if kind == kindListMeta {
+		e.list(arg).meta = json.RawMessage(data)
+		return nil
+	}
+
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return fmt.Errorf("%s: parse: %w", pathname, err)
+	}
+	if kind == kindListItems {
+		e.list(arg).items = append(e.list(arg).items, items...)
+		return nil
+	}
+
+	endpoint, transform := "", historyEntry
+	switch kind {
+	case kindHistory:
+		endpoint, transform = "/sync/history", historyEntry
+	case kindRatings:
+		endpoint, transform = "/sync/ratings", ratingEntry
+	case kindWatchlist:
+		endpoint, transform = "/sync/watchlist", listedEntry
+	case kindFavorites:
+		endpoint, transform = "/sync/favorites", listedEntry
+	case kindCollection:
+		endpoint = "/sync/collection"
+		transform = func(item json.RawMessage) (string, entry, error) {
+			return collectionEntry(item, arg)
+		}
+	}
+
+	b := e.sync[endpoint]
+	if b == nil {
+		b = batch{}
+		e.sync[endpoint] = b
+	}
+	for _, item := range items {
+		plural, en, err := transform(item)
+		if err != nil {
+			return fmt.Errorf("%s: %w", pathname, err)
+		}
+		b.add(plural, en)
+	}
+	return nil
+}
+
+func (e *Exporter) list(slug string) *pendingList {
+	l, ok := e.lists[slug]
+	if !ok {
+		l = &pendingList{}
+		e.lists[slug] = l
+	}
+	return l
+}
+
+// flush pushes everything to Trakt: sync endpoints in a fixed order, then
+// lists (created before their items). The 1 POST/s limit is enforced by the
+// client's rate limiter.
+func (e *Exporter) flush(ctx context.Context) error {
+	if err := e.client.EnsureFresh(ctx); err != nil {
+		return err
+	}
+
+	for _, endpoint := range []string{"/sync/collection", "/sync/ratings", "/sync/watchlist", "/sync/favorites", "/sync/history"} {
+		b := e.sync[endpoint]
+		if b == nil || b.size() == 0 {
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "trakt: restoring %d items to %s\n", b.size(), endpoint)
+		for _, body := range b.chunks(maxBatch) {
+			if err := e.client.Post(ctx, endpoint, body, nil); err != nil {
+				return fmt.Errorf("POST %s: %w", endpoint, err)
+			}
+		}
+	}
+
+	return e.flushLists(ctx)
+}
+
+func (e *Exporter) flushLists(ctx context.Context) error {
+	if len(e.lists) == 0 {
+		return nil
+	}
+
+	// Existing lists are resolved up front so the restore is merge-ish: a
+	// list already present (matched by slug, then name) is reused instead of
+	// being created twice.
+	existing := map[string]string{} // slug and name → trakt id
+	lists, err := e.client.GetAll(ctx, "/users/me/lists", e.cfg.Limit)
+	if err != nil {
+		return fmt.Errorf("GET /users/me/lists: %w", err)
+	}
+	for _, l := range lists {
+		id := trakt.IDField(l, "ids.trakt")
+		if slug := trakt.StrField(l, "ids.slug"); slug != "" {
+			existing["slug:"+slug] = id
+		}
+		if name := trakt.StrField(l, "name"); name != "" {
+			existing["name:"+name] = id
+		}
+	}
+
+	slugs := make([]string, 0, len(e.lists))
+	for slug := range e.lists {
+		slugs = append(slugs, slug)
+	}
+	sort.Strings(slugs)
+
+	for _, slug := range slugs {
+		l := e.lists[slug]
+		id := existing["slug:"+slug]
+		if id == "" && l.meta != nil {
+			id = existing["name:"+trakt.StrField(l.meta, "name")]
+		}
+
+		if id == "" {
+			if l.meta == nil {
+				return fmt.Errorf("list %q: items.json without list.json, cannot create the list", slug)
+			}
+			body, err := listCreateBody(l.meta)
+			if err != nil {
+				return fmt.Errorf("list %q: %w", slug, err)
+			}
+			var created json.RawMessage
+			if err := e.client.Post(ctx, "/users/me/lists", body, &created); err != nil {
+				return fmt.Errorf("create list %q: %w", slug, err)
+			}
+			id = trakt.IDField(created, "ids.trakt")
+			if id == "" {
+				return fmt.Errorf("create list %q: response carries no ids.trakt", slug)
+			}
+			fmt.Fprintf(os.Stderr, "trakt: created list %q (id %s)\n", slug, id)
+		} else {
+			fmt.Fprintf(os.Stderr, "trakt: reusing existing list %q (id %s)\n", slug, id)
+		}
+
+		if len(l.items) == 0 {
+			continue
+		}
+		b := batch{}
+		for _, item := range l.items {
+			plural, en, err := listedEntry(item)
+			if err != nil {
+				return fmt.Errorf("list %q items: %w", slug, err)
+			}
+			b.add(plural, en)
+		}
+		for _, body := range b.chunks(maxBatch) {
+			if err := e.client.Post(ctx, "/users/me/lists/"+id+"/items", body, nil); err != nil {
+				return fmt.Errorf("POST list %q items: %w", slug, err)
+			}
+		}
 	}
 	return nil
 }

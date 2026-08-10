@@ -1,0 +1,246 @@
+package exporter
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/PlakarKorp/kloset/connectors"
+	"github.com/PlakarKorp/kloset/objects"
+
+	"github.com/wobugs/plakar-trakt/trakt"
+)
+
+type recordedPost struct {
+	Path string
+	Body string
+}
+
+// mockAPI captures POSTs and serves an account that already contains one
+// personal list named "Existing" (slug existing).
+func mockAPI(t *testing.T) (*httptest.Server, *[]recordedPost) {
+	t.Helper()
+	var mu sync.Mutex
+	posts := &[]recordedPost{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			*posts = append(*posts, recordedPost{r.URL.Path, string(body)})
+			mu.Unlock()
+			if r.URL.Path == "/users/me/lists" {
+				fmt.Fprint(w, `{"name":"Heists","ids":{"trakt":77,"slug":"heists"}}`)
+				return
+			}
+			fmt.Fprint(w, `{"added":{}}`)
+		case r.URL.Path == "/users/settings":
+			fmt.Fprint(w, `{"user":{"username":"bob"}}`)
+		case r.URL.Path == "/users/me/lists":
+			fmt.Fprint(w, `[{"name":"Existing","ids":{"trakt":55,"slug":"existing"}}]`)
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, posts
+}
+
+func newTestExporter(t *testing.T, base string, restoreHistory bool) *Exporter {
+	t.Helper()
+	tokenFile := filepath.Join(t.TempDir(), "token.json")
+	store := &trakt.TokenStore{Path: tokenFile}
+	if err := store.Save(&trakt.TokenState{
+		Version: 1, ClientID: "cid", ClientSecret: "cs",
+		AccessToken: "at", TokenType: "bearer", RefreshToken: "rt", Scope: "public",
+		CreatedAt: time.Now().Unix(), ExpiresIn: int64(7 * 24 * time.Hour / time.Second),
+		ObtainedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := trakt.ParseConfig(map[string]string{
+		"location": "trakt://me", "token_file": tokenFile, "api_url": base,
+		"restore_history": fmt.Sprint(restoreHistory),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GetRPS, cfg.PostRPS = 10000, 10000
+	return &Exporter{cfg: cfg, client: trakt.NewClient(cfg), sync: map[string]batch{}, lists: map[string]*pendingList{}}
+}
+
+func fileRecord(pathname, content string) *connectors.Record {
+	fi := objects.FileInfo{Lname: filepath.Base(pathname), Lsize: int64(len(content)), Lmode: 0o600, LmodTime: time.Unix(0, 0)}
+	return connectors.NewRecord(pathname, "", fi, nil, func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(content)), nil
+	})
+}
+
+func dirRecord(pathname string) *connectors.Record {
+	fi := objects.FileInfo{Lname: filepath.Base(pathname), Lmode: os.ModeDir | 0o700, LmodTime: time.Unix(0, 0)}
+	return connectors.NewRecord(pathname, "", fi, nil, nil)
+}
+
+func TestExportSkipsDirectories(t *testing.T) {
+	srv, posts := mockAPI(t)
+	e := newTestExporter(t, srv.URL, true)
+	results := runExport(t, e, []*connectors.Record{dirRecord("/sync"), dirRecord("/lists")})
+	for _, r := range results {
+		if r.Err != nil {
+			t.Errorf("directory record failed: %v", r.Err)
+		}
+	}
+	if len(*posts) != 0 {
+		t.Errorf("directories triggered POSTs: %+v", *posts)
+	}
+}
+
+// runExport feeds the records (in the given order) through Export and returns
+// the per-record results and the POSTs the mock received.
+func runExport(t *testing.T, e *Exporter, records []*connectors.Record) []*connectors.Result {
+	t.Helper()
+	in := make(chan *connectors.Record)
+	out := make(chan *connectors.Result)
+	var results []*connectors.Result
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for r := range out {
+			results = append(results, r)
+		}
+	}()
+	go func() {
+		for _, r := range records {
+			in <- r
+		}
+		close(in)
+	}()
+	if err := e.Export(context.Background(), in, out); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	wg.Wait()
+	return results
+}
+
+const (
+	historyJSON = `[{"id":300,"watched_at":"2026-02-01T20:00:00.000Z","action":"watch","type":"movie","movie":{"title":"Heat","ids":{"trakt":3}}}]`
+	ratingsJSON = `[{"rated_at":"2026-05-01T00:00:00.000Z","rating":9,"type":"movie","movie":{"ids":{"trakt":3}}}]`
+	listMeta    = `{"name":"Heists","description":"d","privacy":"private","ids":{"trakt":42,"slug":"heists"}}`
+	listItems   = `[{"rank":1,"listed_at":"2026-01-01T00:00:00.000Z","type":"movie","movie":{"ids":{"trakt":3}}}]`
+)
+
+func TestExportRestoresAndOrders(t *testing.T) {
+	srv, posts := mockAPI(t)
+	e := newTestExporter(t, srv.URL, true)
+
+	// Adversarial order: items before their list, history first.
+	results := runExport(t, e, []*connectors.Record{
+		fileRecord("/sync/history/2026.json", historyJSON),
+		fileRecord("/lists/heists/items.json", listItems),
+		fileRecord("/settings.json", `{"user":{}}`),
+		fileRecord("/sync/ratings.json", ratingsJSON),
+		fileRecord("/lists/heists/list.json", listMeta),
+	})
+
+	if len(results) != 5 {
+		t.Fatalf("got %d results, want 5", len(results))
+	}
+	for _, r := range results {
+		if r.Err != nil {
+			t.Errorf("record failed: %+v", r)
+		}
+	}
+
+	var paths []string
+	for _, p := range *posts {
+		paths = append(paths, p.Path)
+	}
+	want := []string{"/sync/ratings", "/sync/history", "/users/me/lists", "/users/me/lists/77/items"}
+	if fmt.Sprint(paths) != fmt.Sprint(want) {
+		t.Fatalf("POST order = %v, want %v", paths, want)
+	}
+
+	// History body shape.
+	var histBody map[string][]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte((*posts)[1].Body), &histBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(histBody["movies"]) != 1 || string(histBody["movies"][0]["ids"]) != `{"trakt":3}` {
+		t.Errorf("history POST body = %s", (*posts)[1].Body)
+	}
+	// List create body must not leak ids.
+	if strings.Contains((*posts)[2].Body, `"trakt":42`) {
+		t.Errorf("list create body leaks snapshot ids: %s", (*posts)[2].Body)
+	}
+}
+
+func TestExportHistoryOptOut(t *testing.T) {
+	srv, posts := mockAPI(t)
+	e := newTestExporter(t, srv.URL, false)
+
+	runExport(t, e, []*connectors.Record{
+		fileRecord("/sync/history/2026.json", historyJSON),
+		fileRecord("/sync/ratings.json", ratingsJSON),
+	})
+
+	for _, p := range *posts {
+		if p.Path == "/sync/history" {
+			t.Errorf("history restored despite restore_history=false")
+		}
+	}
+	if len(*posts) != 1 || (*posts)[0].Path != "/sync/ratings" {
+		t.Errorf("posts = %+v, want only /sync/ratings", *posts)
+	}
+}
+
+func TestExportReusesExistingList(t *testing.T) {
+	srv, posts := mockAPI(t)
+	e := newTestExporter(t, srv.URL, true)
+
+	runExport(t, e, []*connectors.Record{
+		fileRecord("/lists/existing/list.json", `{"name":"Existing","ids":{"trakt":1,"slug":"existing"}}`),
+		fileRecord("/lists/existing/items.json", listItems),
+	})
+
+	var paths []string
+	for _, p := range *posts {
+		paths = append(paths, p.Path)
+	}
+	// No create: items go straight to the resolved id 55.
+	if fmt.Sprint(paths) != fmt.Sprint([]string{"/users/me/lists/55/items"}) {
+		t.Errorf("POSTs = %v, want only items on existing list 55", paths)
+	}
+}
+
+func TestExportBadFileIsIsolated(t *testing.T) {
+	srv, posts := mockAPI(t)
+	e := newTestExporter(t, srv.URL, true)
+
+	results := runExport(t, e, []*connectors.Record{
+		fileRecord("/sync/ratings.json", `{not json`),
+		fileRecord("/sync/watchlist.json", `[{"listed_at":"2026-03-03T00:00:00.000Z","type":"movie","movie":{"ids":{"trakt":12}}}]`),
+	})
+
+	var failed int
+	for _, r := range results {
+		if r.Err != nil {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Errorf("%d records failed, want exactly 1 (the corrupt one)", failed)
+	}
+	if len(*posts) != 1 || (*posts)[0].Path != "/sync/watchlist" {
+		t.Errorf("posts = %+v, want only /sync/watchlist", *posts)
+	}
+}
