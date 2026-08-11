@@ -55,6 +55,52 @@ func mockAPI(t *testing.T) (*httptest.Server, *[]recordedPost) {
 	return srv, posts
 }
 
+// cappedServer accepts POSTs to /sync/collection until capacity items have
+// been added, refusing with 420 any batch that would overflow — Trakt's
+// observed free-tier behavior (atomic reject of the whole request).
+func cappedServer(t *testing.T, capacity int) (*httptest.Server, *[]string, *int) {
+	t.Helper()
+	var mu sync.Mutex
+	posts := &[]string{}
+	added := new(int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			mu.Lock()
+			defer mu.Unlock()
+			*posts = append(*posts, r.URL.Path)
+			if r.URL.Path == "/sync/collection" {
+				var body map[string][]json.RawMessage
+				json.NewDecoder(r.Body).Decode(&body)
+				n := 0
+				for _, items := range body {
+					n += len(items)
+				}
+				if *added+n > capacity {
+					w.WriteHeader(420)
+					return
+				}
+				*added += n
+			}
+			fmt.Fprint(w, `{"added":{}}`)
+		case r.URL.Path == "/users/settings":
+			fmt.Fprint(w, `{"user":{"username":"bob"}}`)
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, posts, added
+}
+
+func collectionJSON(n int) string {
+	var items []string
+	for i := range n {
+		items = append(items, fmt.Sprintf(`{"collected_at":"2026-01-%02dT00:00:00.000Z","movie":{"ids":{"trakt":%d}}}`, i%27+1, i+1))
+	}
+	return "[" + strings.Join(items, ",") + "]"
+}
+
 func newTestExporter(t *testing.T, base string, restoreHistory bool) *Exporter {
 	t.Helper()
 	tokenFile := filepath.Join(t.TempDir(), "token.json")
@@ -269,6 +315,58 @@ func TestExportEndpointFailureIsIsolated(t *testing.T) {
 	}
 	if !got["/sync/ratings"] || !got["/sync/history"] {
 		t.Errorf("endpoints after the failing one were not flushed: %v", posts)
+	}
+}
+
+func TestExportFillsUpToQuota(t *testing.T) {
+	srv, _, added := cappedServer(t, 3)
+	e := newTestExporter(t, srv.URL, false)
+
+	in := make(chan *connectors.Record)
+	out := make(chan *connectors.Result)
+	go func() {
+		in <- fileRecord("/sync/collection/movies.json", collectionJSON(10))
+		close(in)
+	}()
+	go func() {
+		for range out {
+		}
+	}()
+	err := e.Export(context.Background(), in, out)
+
+	if *added != 3 {
+		t.Errorf("restored %d items, want exactly the quota (3)", *added)
+	}
+	if err == nil || !strings.Contains(err.Error(), "3/10 items restored") {
+		t.Errorf("error should report the partial fill, got: %v", err)
+	}
+}
+
+func TestExportOnLimitFailIsAtomic(t *testing.T) {
+	srv, posts, added := cappedServer(t, 3)
+	e := newTestExporter(t, srv.URL, false)
+	e.cfg.OnLimit = "fail"
+
+	in := make(chan *connectors.Record)
+	out := make(chan *connectors.Result)
+	go func() {
+		in <- fileRecord("/sync/collection/movies.json", collectionJSON(10))
+		close(in)
+	}()
+	go func() {
+		for range out {
+		}
+	}()
+	err := e.Export(context.Background(), in, out)
+
+	if *added != 0 {
+		t.Errorf("on_limit=fail restored %d items, want 0", *added)
+	}
+	if len(*posts) != 1 {
+		t.Errorf("on_limit=fail made %d POSTs, want 1 (no splitting)", len(*posts))
+	}
+	if err == nil || !strings.Contains(err.Error(), "account limit exceeded") {
+		t.Errorf("error should surface the 420, got: %v", err)
 	}
 }
 

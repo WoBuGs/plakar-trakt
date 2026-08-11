@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,10 @@ import (
 )
 
 const maxAttempts = 4
+
+// ErrAccountLimit marks an HTTP 420 response: the write would push the
+// account past a free-tier cap. Detect it with errors.Is.
+var ErrAccountLimit = errors.New("account limit exceeded (HTTP 420) — free accounts cap collection, watchlist and list sizes; Trakt VIP lifts these limits")
 
 // Client is an authenticated, rate-limited Trakt API client shared by the
 // importer, the exporter and trakt-auth. It transparently keeps the OAuth
@@ -166,7 +171,7 @@ func (c *Client) do(ctx context.Context, method, pathq string, body any) ([]byte
 			backoff *= 2
 			continue
 		case resp.StatusCode == 420:
-			return nil, nil, fmt.Errorf("%s %s: status 420 (account limit exceeded — free accounts cap collection, watchlist and list sizes; Trakt VIP lifts these limits): %s", method, pathq, bytes.TrimSpace(data))
+			return nil, nil, fmt.Errorf("%s %s: %w", method, pathq, ErrAccountLimit)
 		default:
 			return nil, nil, fmt.Errorf("%s %s: status %d: %s", method, pathq, resp.StatusCode, bytes.TrimSpace(data))
 		}
@@ -224,19 +229,37 @@ func (c *Client) Post(ctx context.Context, path string, body, out any) error {
 	return nil
 }
 
-// Ping refreshes the token if needed and probes the API with the settings
-// endpoint. It returns the authenticated username.
-func (c *Client) Ping(ctx context.Context) (string, error) {
+// AccountStatus is the subset of /users/settings the CLI reports: identity,
+// VIP flag and the account's write quotas (which gate restores into it).
+type AccountStatus struct {
+	Username string
+	VIP      bool
+	Limits   map[string]map[string]int64
+}
+
+// Status refreshes the token if needed and fetches the account status.
+func (c *Client) Status(ctx context.Context) (*AccountStatus, error) {
 	if err := c.EnsureFresh(ctx); err != nil {
-		return "", err
+		return nil, err
 	}
 	var settings struct {
 		User struct {
 			Username string `json:"username"`
+			VIP      bool   `json:"vip"`
 		} `json:"user"`
+		Limits map[string]map[string]int64 `json:"limits"`
 	}
 	if err := c.Get(ctx, "/users/settings", &settings); err != nil {
+		return nil, err
+	}
+	return &AccountStatus{Username: settings.User.Username, VIP: settings.User.VIP, Limits: settings.Limits}, nil
+}
+
+// Ping probes the API and returns the authenticated username.
+func (c *Client) Ping(ctx context.Context) (string, error) {
+	st, err := c.Status(ctx)
+	if err != nil {
 		return "", err
 	}
-	return settings.User.Username, nil
+	return st.Username, nil
 }

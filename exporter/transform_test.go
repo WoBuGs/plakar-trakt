@@ -116,22 +116,24 @@ func TestUnsupportedTypeFails(t *testing.T) {
 	}
 }
 
-func TestChunksBoundary(t *testing.T) {
+func TestFlatAndBuildBodyRoundtrip(t *testing.T) {
 	b := batch{}
-	for i := range 1001 {
+	for i := range 3 {
 		b.add("movies", entry{"n": json.RawMessage(fmt.Sprint(i))})
 	}
 	b.add("episodes", entry{"n": json.RawMessage(`9999`)})
 
-	chunks := b.chunks(1000)
-	if len(chunks) != 2 {
-		t.Fatalf("got %d chunks, want 2", len(chunks))
+	items := b.flat()
+	if len(items) != 4 {
+		t.Fatalf("flat has %d items, want 4", len(items))
 	}
-	if n := len(chunks[0]["movies"]); n != 1000 {
-		t.Errorf("first chunk has %d movies, want 1000", n)
+	// Movies come first (fixed type order), snapshot order preserved within.
+	if items[0].plural != "movies" || string(items[0].e["n"]) != "0" || items[3].plural != "episodes" {
+		t.Errorf("flat order wrong: %+v", items)
 	}
-	if n := len(chunks[1]["movies"]) + len(chunks[1]["episodes"]); n != 2 {
-		t.Errorf("second chunk has %d items, want 2", n)
+	body := buildBody(items[1:3])
+	if len(body["movies"]) != 2 || len(body["episodes"]) != 0 {
+		t.Errorf("buildBody = %v", body)
 	}
 }
 

@@ -148,13 +148,38 @@ func status(ctx context.Context, store *trakt.TokenStore) error {
 	if err != nil {
 		return err
 	}
-	user, err := whoami(ctx, store)
+	c := trakt.NewClient(&trakt.Config{APIURL: store.Base, TokenFile: store.Path})
+	st, err := c.Status(ctx)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("user:       %s\n", user)
+	tier := "free"
+	if st.VIP {
+		tier = "VIP"
+	}
+	fmt.Printf("user:       %s (%s)\n", st.Username, tier)
 	fmt.Printf("expires:    %s (in %s)\n", tok.ExpiresAt().Format(time.RFC3339), time.Until(tok.ExpiresAt()).Round(time.Minute))
 	fmt.Printf("refreshed:  after %s\n", tok.ExpiresAt().Add(-trakt.RefreshMargin).Format(time.RFC3339))
+
+	if len(st.Limits) > 0 {
+		fmt.Println("limits:")
+		for _, section := range []string{"collection", "watchlist", "favorites", "list", "notes"} {
+			l, ok := st.Limits[section]
+			if !ok {
+				continue
+			}
+			switch section {
+			case "list":
+				fmt.Printf("  lists:      %d lists, %d items each\n", l["count"], l["item_count"])
+			default:
+				fmt.Printf("  %-11s %d items\n", section+":", l["item_count"])
+			}
+		}
+		if !st.VIP {
+			fmt.Println("note: free-account caps apply to restores — a restore exceeding them is")
+			fmt.Println("truncated at the quota (on_limit=fill, default) or fails (on_limit=fail).")
+		}
+	}
 	return nil
 }
 

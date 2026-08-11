@@ -37,6 +37,10 @@ type Config struct {
 	// Off by default: Trakt's history endpoint is append-only, so restoring
 	// into an account that already has plays would duplicate them.
 	RestoreHistory bool
+	// OnLimit picks the exporter behavior when a write hits a free-tier cap
+	// (HTTP 420): "fill" (default) retries with smaller batches to fill the
+	// account up to its quota; "fail" gives up on the endpoint at once.
+	OnLimit string
 	// GetRPS / PostRPS override the request rates (tests only; 0 = defaults).
 	GetRPS  float64
 	PostRPS float64
@@ -63,6 +67,7 @@ func ParseConfig(config map[string]string) (*Config, error) {
 		APIURL:         config["api_url"],
 		Limit:          DefaultPageLimit,
 		RestoreHistory: false,
+		OnLimit:        "fill",
 	}
 
 	location := config["location"]
@@ -103,6 +108,12 @@ func ParseConfig(config map[string]string) (*Config, error) {
 			return nil, fmt.Errorf("invalid restore_history %q: must be a boolean", v)
 		}
 		cfg.RestoreHistory = b
+	}
+	if v, ok := config["on_limit"]; ok {
+		if v != "fill" && v != "fail" {
+			return nil, fmt.Errorf("invalid on_limit %q: must be fill or fail", v)
+		}
+		cfg.OnLimit = v
 	}
 
 	return cfg, nil

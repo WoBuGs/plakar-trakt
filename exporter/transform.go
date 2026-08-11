@@ -96,24 +96,31 @@ func (b batch) size() int {
 	return n
 }
 
-// chunks splits a batch into POST bodies of at most limit entries each.
-func (b batch) chunks(limit int) []map[string][]entry {
-	var out []map[string][]entry
-	cur, n := map[string][]entry{}, 0
+// typedItem is one POST-body entry with its plural type key, kept flat so
+// batches can be split at arbitrary boundaries (free-tier cap filling).
+type typedItem struct {
+	plural string
+	e      entry
+}
+
+// flat returns the batch as an ordered list (snapshot order within each type).
+func (b batch) flat() []typedItem {
+	var out []typedItem
 	for _, plural := range []string{"movies", "shows", "seasons", "episodes"} {
 		for _, e := range b[plural] {
-			if n == limit {
-				out = append(out, cur)
-				cur, n = map[string][]entry{}, 0
-			}
-			cur[plural] = append(cur[plural], e)
-			n++
+			out = append(out, typedItem{plural, e})
 		}
 	}
-	if n > 0 {
-		out = append(out, cur)
-	}
 	return out
+}
+
+// buildBody groups a slice of typed items back into a POST body.
+func buildBody(items []typedItem) map[string][]entry {
+	body := map[string][]entry{}
+	for _, it := range items {
+		body[it.plural] = append(body[it.plural], it.e)
+	}
+	return body
 }
 
 // pick copies the given fields of a GET item, dropping absent ones.

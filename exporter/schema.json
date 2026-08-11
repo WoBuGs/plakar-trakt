@@ -31,6 +31,11 @@
       "type": "string",
       "pattern": "^(true|false|1|0)$",
       "description": "Restore watch history. Off by default: the endpoint is append-only, restoring into a non-empty account duplicates plays."
+    },
+    "on_limit": {
+      "type": "string",
+      "pattern": "^(fill|fail)$",
+      "description": "When a write hits a free-tier cap (HTTP 420): fill (default) restores as much as the quota allows, fail gives up on the endpoint at once."
     }
   }
 }

@@ -50,8 +50,9 @@ The token lands in `~/.config/plakar-trakt/token.json` by default
 It is self-contained (it also stores the client credentials), so no secret
 ever appears in the Plakar source configuration.
 
-`trakt-auth status` shows the authenticated user and expiry; `trakt-auth
-logout` revokes the token on Trakt's side and deletes the file. To handle
+`trakt-auth status` shows the authenticated user, their VIP tier, the token
+expiry and the account's write quotas (see *Free-account caps* below);
+`trakt-auth logout` revokes the token on Trakt's side and deletes the file. To handle
 several accounts (e.g. restoring into a test account), give each its own
 `--token-file` and point the plakar source/destination at it with
 `token_file=`.
@@ -124,6 +125,17 @@ readable in the snapshot).
 > $ plakar destination add myTraktDst trakt://me restore_history=true
 > ```
 
+**Free-account caps.** Trakt caps what a free account can hold (e.g. 1 000
+collection items, 500 watchlist items, 5 lists of 250 items — `trakt-auth
+status` shows the exact quotas; VIP raises them by 10–100×, and the
+collection quota counts individual episodes). These caps apply to **writes**:
+data accumulated before the caps existed is kept, but a restore replays
+everything as new writes, so restoring an old well-filled profile into a
+fresh free account can exceed them. When a write is refused (HTTP 420), the
+exporter retries with smaller batches and fills the account up to its quota,
+reporting e.g. `250/344 items restored`; set `on_limit=fail` on the
+destination if you prefer an endpoint to restore fully or not at all.
+
 The two supported use cases are therefore:
 
 1. **Recover deleted info** — restore into your live account with the default
@@ -151,6 +163,7 @@ account would take several minutes.
 | `client_id` / `client_secret` | no | from token file | Override the stored client credentials |
 | `limit` | no | `100` | Page size for paginated GET endpoints |
 | `restore_history` | no | `false` | Exporter only: push watch history on restore (duplicates plays on a non-empty account) |
+| `on_limit` | no | `fill` | Exporter only: on a free-tier cap (HTTP 420), `fill` restores up to the quota, `fail` gives up on the endpoint |
 | `api_url` | no | `https://api.trakt.tv` | API base URL (testing) |
 
 The only supported location is `trakt://me` (the authenticated profile).

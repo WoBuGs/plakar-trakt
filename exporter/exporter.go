@@ -187,13 +187,15 @@ func (e *Exporter) flush(ctx context.Context) error {
 		if b == nil || b.size() == 0 {
 			continue
 		}
-		fmt.Fprintf(os.Stderr, "trakt: restoring %d items to %s\n", b.size(), endpoint)
-		for _, body := range b.chunks(maxBatch) {
-			if err := e.client.Post(ctx, endpoint, body, nil); err != nil {
-				fmt.Fprintf(os.Stderr, "trakt: %v\n", err)
-				errs = append(errs, err)
-				break // remaining chunks of this endpoint would fail the same way
+		items := b.flat()
+		fmt.Fprintf(os.Stderr, "trakt: restoring %d items to %s\n", len(items), endpoint)
+		restored, err := e.postFill(ctx, endpoint, items)
+		if err != nil {
+			if errors.Is(err, trakt.ErrAccountLimit) {
+				err = fmt.Errorf("%s: %d/%d items restored: %w", endpoint, restored, len(items), err)
 			}
+			fmt.Fprintf(os.Stderr, "trakt: %v\n", err)
+			errs = append(errs, err)
 		}
 	}
 
@@ -201,6 +203,36 @@ func (e *Exporter) flush(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// postFill pushes items to endpoint, splitting adaptively: bodies are capped
+// at maxBatch, and a batch rejected with HTTP 420 (free-tier cap) is halved
+// and retried so the account fills up to its quota instead of getting nothing.
+// It returns how many items were accepted; a quota error stops the endpoint
+// (everything after the first refused item would be refused too).
+func (e *Exporter) postFill(ctx context.Context, endpoint string, items []typedItem) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	if len(items) <= maxBatch {
+		err := e.client.Post(ctx, endpoint, buildBody(items), nil)
+		if err == nil {
+			return len(items), nil
+		}
+		if !errors.Is(err, trakt.ErrAccountLimit) || len(items) == 1 || e.cfg.OnLimit == "fail" {
+			return 0, err
+		}
+	}
+	half := max(len(items)/2, 1)
+	if len(items) > maxBatch {
+		half = maxBatch
+	}
+	n, err := e.postFill(ctx, endpoint, items[:half])
+	if err != nil {
+		return n, err // quota already reached: the right half would be refused too
+	}
+	m, err := e.postFill(ctx, endpoint, items[half:])
+	return n + m, err
 }
 
 func (e *Exporter) flushLists(ctx context.Context) error {
@@ -271,10 +303,13 @@ func (e *Exporter) flushLists(ctx context.Context) error {
 			}
 			b.add(plural, en)
 		}
-		for _, body := range b.chunks(maxBatch) {
-			if err := e.client.Post(ctx, "/users/me/lists/"+id+"/items", body, nil); err != nil {
-				return fmt.Errorf("POST list %q items: %w", slug, err)
+		items := b.flat()
+		restored, err := e.postFill(ctx, "/users/me/lists/"+id+"/items", items)
+		if err != nil {
+			if errors.Is(err, trakt.ErrAccountLimit) {
+				err = fmt.Errorf("%d/%d items restored: %w", restored, len(items), err)
 			}
+			return fmt.Errorf("POST list %q items: %w", slug, err)
 		}
 	}
 	return nil
