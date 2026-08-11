@@ -171,39 +171,6 @@ account would take several minutes.
 
 The only supported location is `trakt://me` (the authenticated profile).
 
-## Scheduling example (systemd)
-
-A user timer keeps everything in the user's home:
-
-```ini
-# ~/.config/systemd/user/plakar-backup-trakt.service
-[Unit]
-Description=Plakar backup of the Trakt profile
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/plakar at /var/backups backup @myTrakt
-
-# ~/.config/systemd/user/plakar-backup-trakt.timer
-[Timer]
-OnCalendar=weekly
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-```console
-$ systemctl --user enable --now plakar-backup-trakt.timer
-$ loginctl enable-linger $USER    # run even when logged out
-```
-
-Weekly is enough to keep the 7-day token refreshed (the connector renews it
-48 h before expiry on every run). For a system-level deployment running as
-root, authorize with e.g.
-`sudo trakt-auth login ... --token-file /etc/plakar/trakt/token.json` and add
-`token_file=/etc/plakar/trakt/token.json` to the source.
-
 ## Development
 
 ```console
