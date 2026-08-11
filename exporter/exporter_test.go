@@ -222,6 +222,56 @@ func TestExportReusesExistingList(t *testing.T) {
 	}
 }
 
+func TestExportEndpointFailureIsIsolated(t *testing.T) {
+	var mu sync.Mutex
+	var posts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			mu.Lock()
+			posts = append(posts, r.URL.Path)
+			mu.Unlock()
+			if r.URL.Path == "/sync/collection" {
+				w.WriteHeader(420) // free-tier account limit
+				return
+			}
+			fmt.Fprint(w, `{"added":{}}`)
+		case r.URL.Path == "/users/settings":
+			fmt.Fprint(w, `{"user":{"username":"bob"}}`)
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	defer srv.Close()
+	e := newTestExporter(t, srv.URL, true)
+
+	in := make(chan *connectors.Record)
+	out := make(chan *connectors.Result)
+	go func() {
+		in <- fileRecord("/sync/collection/movies.json", `[{"collected_at":"2026-01-01T00:00:00.000Z","movie":{"ids":{"trakt":3}}}]`)
+		in <- fileRecord("/sync/ratings.json", ratingsJSON)
+		in <- fileRecord("/sync/history/2026.json", historyJSON)
+		close(in)
+	}()
+	go func() {
+		for range out {
+		}
+	}()
+	err := e.Export(context.Background(), in, out)
+
+	if err == nil || !strings.Contains(err.Error(), "account limit exceeded") {
+		t.Errorf("Export error should surface the 420 hint, got: %v", err)
+	}
+	// Ratings and history must still have been pushed after the collection failure.
+	got := map[string]bool{}
+	for _, p := range posts {
+		got[p] = true
+	}
+	if !got["/sync/ratings"] || !got["/sync/history"] {
+		t.Errorf("endpoints after the failing one were not flushed: %v", posts)
+	}
+}
+
 func TestExportBadFileIsIsolated(t *testing.T) {
 	srv, posts := mockAPI(t)
 	e := newTestExporter(t, srv.URL, true)

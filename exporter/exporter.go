@@ -11,6 +11,7 @@ package exporter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,6 +39,9 @@ type Exporter struct {
 
 	sync  map[string]batch // POST endpoint → accumulated entries
 	lists map[string]*pendingList
+
+	skippedReadOnly int // read-only snapshot files (settings, stats, social…)
+	skippedHistory  int // history files dropped because restore_history=false
 }
 
 func init() {
@@ -89,13 +93,15 @@ func (e *Exporter) Export(ctx context.Context, records <-chan *connectors.Record
 
 // queue parses one snapshot file into the accumulators.
 func (e *Exporter) queue(pathname string, r io.Reader) error {
+	// Skips are counted, not logged one by one: the plugin's stderr interleaves
+	// with plakar's progress display, so a single summary line beats a cascade.
 	kind, arg := route(pathname)
 	if kind == kindSkip {
-		fmt.Fprintf(os.Stderr, "trakt: %s: not restorable, skipped\n", pathname)
+		e.skippedReadOnly++
 		return nil
 	}
 	if kind == kindHistory && !e.cfg.RestoreHistory {
-		fmt.Fprintf(os.Stderr, "trakt: %s: skipped (restore_history=false)\n", pathname)
+		e.skippedHistory++
 		return nil
 	}
 
@@ -161,12 +167,21 @@ func (e *Exporter) list(slug string) *pendingList {
 
 // flush pushes everything to Trakt: sync endpoints in a fixed order, then
 // lists (created before their items). The 1 POST/s limit is enforced by the
-// client's rate limiter.
+// client's rate limiter. A failing endpoint (e.g. a free-tier cap, HTTP 420)
+// does not stop the others: errors are aggregated and reported at the end.
 func (e *Exporter) flush(ctx context.Context) error {
+	if e.skippedReadOnly > 0 {
+		fmt.Fprintf(os.Stderr, "trakt: %d read-only files skipped (settings, stats, watched, playback, social, comments, notes, likes, hidden)\n", e.skippedReadOnly)
+	}
+	if e.skippedHistory > 0 {
+		fmt.Fprintf(os.Stderr, "trakt: history push disabled (restore_history=false), %d files skipped\n", e.skippedHistory)
+	}
+
 	if err := e.client.EnsureFresh(ctx); err != nil {
 		return err
 	}
 
+	var errs []error
 	for _, endpoint := range []string{"/sync/collection", "/sync/ratings", "/sync/watchlist", "/sync/favorites", "/sync/history"} {
 		b := e.sync[endpoint]
 		if b == nil || b.size() == 0 {
@@ -175,12 +190,17 @@ func (e *Exporter) flush(ctx context.Context) error {
 		fmt.Fprintf(os.Stderr, "trakt: restoring %d items to %s\n", b.size(), endpoint)
 		for _, body := range b.chunks(maxBatch) {
 			if err := e.client.Post(ctx, endpoint, body, nil); err != nil {
-				return fmt.Errorf("POST %s: %w", endpoint, err)
+				fmt.Fprintf(os.Stderr, "trakt: %v\n", err)
+				errs = append(errs, err)
+				break // remaining chunks of this endpoint would fail the same way
 			}
 		}
 	}
 
-	return e.flushLists(ctx)
+	if err := e.flushLists(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 func (e *Exporter) flushLists(ctx context.Context) error {

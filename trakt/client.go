@@ -165,6 +165,8 @@ func (c *Client) do(ctx context.Context, method, pathq string, body any) ([]byte
 			time.Sleep(backoff)
 			backoff *= 2
 			continue
+		case resp.StatusCode == 420:
+			return nil, nil, fmt.Errorf("%s %s: status 420 (account limit exceeded — free accounts cap collection, watchlist and list sizes; Trakt VIP lifts these limits): %s", method, pathq, bytes.TrimSpace(data))
 		default:
 			return nil, nil, fmt.Errorf("%s %s: status %d: %s", method, pathq, resp.StatusCode, bytes.TrimSpace(data))
 		}
