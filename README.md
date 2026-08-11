@@ -60,9 +60,11 @@ several accounts (e.g. restoring into a test account), give each its own
 **Token lifecycle.** Trakt access tokens live 7 days and refresh tokens are
 single-use. The connector refreshes the token automatically ~48 h before
 expiry, rewriting the file atomically under a lock, so a scheduled backup that
-runs at least once a week keeps the chain alive forever. If backups stop for
-longer and the token expires, re-run `trakt-auth login`. `trakt-auth status`
-shows the current user and expiry.
+runs at least once a week keeps the chain alive forever. Make sure the schedule
+actually fires while you are away: a user-level systemd timer, for instance,
+stops with your session unless you `loginctl enable-linger $USER`. If backups
+stop for longer than a week and the token expires, re-run `trakt-auth login`.
+`trakt-auth status` shows the current user and expiry.
 
 ## Back up
 
