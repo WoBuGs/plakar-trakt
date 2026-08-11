@@ -30,7 +30,7 @@ $ git clone https://github.com/wobugs/plakar-trakt
 $ cd plakar-trakt
 $ make install        # builds, packages (.ptar) and runs `plakar pkg add`
 $ plakar pkg show
-trakt@v0.1.0
+trakt@v0.2.0
 ```
 
 ## Authorize
