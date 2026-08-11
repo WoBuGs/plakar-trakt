@@ -134,7 +134,10 @@ everything as new writes, so restoring an old well-filled profile into a
 fresh free account can exceed them. When a write is refused (HTTP 420), the
 exporter retries with smaller batches and fills the account up to its quota,
 reporting e.g. `250/344 items restored`; set `on_limit=fail` on the
-destination if you prefer an endpoint to restore fully or not at all.
+destination if you prefer an endpoint to restore fully or not at all. Under a
+quota, **the most recent items win**: collection, ratings and history are
+pushed newest first, while watchlist, favorites and lists keep your rank
+order (top of your ranking first).
 
 The two supported use cases are therefore:
 

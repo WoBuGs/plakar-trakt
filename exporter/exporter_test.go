@@ -58,11 +58,12 @@ func mockAPI(t *testing.T) (*httptest.Server, *[]recordedPost) {
 // cappedServer accepts POSTs to /sync/collection until capacity items have
 // been added, refusing with 420 any batch that would overflow — Trakt's
 // observed free-tier behavior (atomic reject of the whole request).
-func cappedServer(t *testing.T, capacity int) (*httptest.Server, *[]string, *int) {
+func cappedServer(t *testing.T, capacity int) (*httptest.Server, *[]string, *int, *[]string) {
 	t.Helper()
-	var mu sync.Mutex
+	var mu, mu2 sync.Mutex
 	posts := &[]string{}
 	added := new(int)
+	accepted := &[]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost:
@@ -70,7 +71,7 @@ func cappedServer(t *testing.T, capacity int) (*httptest.Server, *[]string, *int
 			defer mu.Unlock()
 			*posts = append(*posts, r.URL.Path)
 			if r.URL.Path == "/sync/collection" {
-				var body map[string][]json.RawMessage
+				var body map[string][]map[string]json.RawMessage
 				json.NewDecoder(r.Body).Decode(&body)
 				n := 0
 				for _, items := range body {
@@ -81,6 +82,15 @@ func cappedServer(t *testing.T, capacity int) (*httptest.Server, *[]string, *int
 					return
 				}
 				*added += n
+				for _, items := range body {
+					for _, it := range items {
+						var ts string
+						json.Unmarshal(it["collected_at"], &ts)
+						mu2.Lock()
+						*accepted = append(*accepted, ts)
+						mu2.Unlock()
+					}
+				}
 			}
 			fmt.Fprint(w, `{"added":{}}`)
 		case r.URL.Path == "/users/settings":
@@ -90,7 +100,7 @@ func cappedServer(t *testing.T, capacity int) (*httptest.Server, *[]string, *int
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv, posts, added
+	return srv, posts, added, accepted
 }
 
 func collectionJSON(n int) string {
@@ -319,7 +329,7 @@ func TestExportEndpointFailureIsIsolated(t *testing.T) {
 }
 
 func TestExportFillsUpToQuota(t *testing.T) {
-	srv, _, added := cappedServer(t, 3)
+	srv, _, added, accepted := cappedServer(t, 3)
 	e := newTestExporter(t, srv.URL, false)
 
 	in := make(chan *connectors.Record)
@@ -340,10 +350,15 @@ func TestExportFillsUpToQuota(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "3/10 items restored") {
 		t.Errorf("error should report the partial fill, got: %v", err)
 	}
+	// Newest first: days 10, 9, 8 of collectionJSON's 1..10 must survive.
+	want := []string{"2026-01-10T00:00:00.000Z", "2026-01-09T00:00:00.000Z", "2026-01-08T00:00:00.000Z"}
+	if fmt.Sprint(*accepted) != fmt.Sprint(want) {
+		t.Errorf("quota kept %v, want the newest items %v", *accepted, want)
+	}
 }
 
 func TestExportOnLimitFailIsAtomic(t *testing.T) {
-	srv, posts, added := cappedServer(t, 3)
+	srv, posts, added, _ := cappedServer(t, 3)
 	e := newTestExporter(t, srv.URL, false)
 	e.cfg.OnLimit = "fail"
 

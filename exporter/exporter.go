@@ -141,6 +141,11 @@ func (e *Exporter) queue(pathname string, r io.Reader) error {
 		}
 	}
 
+	tsField := quotaTimestamp[kind]
+	if kind == kindCollection {
+		tsField = collectionTimestamp(arg)
+	}
+
 	b := e.sync[endpoint]
 	if b == nil {
 		b = batch{}
@@ -151,7 +156,11 @@ func (e *Exporter) queue(pathname string, r io.Reader) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", pathname, err)
 		}
-		b.add(plural, en)
+		var ts string
+		if tsField != "" {
+			ts = trakt.StrField(item, tsField)
+		}
+		b.add(plural, en, ts)
 	}
 	return nil
 }
@@ -187,7 +196,13 @@ func (e *Exporter) flush(ctx context.Context) error {
 		if b == nil || b.size() == 0 {
 			continue
 		}
+		// Timestamped endpoints push newest first so that, under a free-tier
+		// quota, the recent profile survives; watchlist and favorites keep
+		// their rank order (the user's own priority).
 		items := b.flat()
+		if endpoint != "/sync/watchlist" && endpoint != "/sync/favorites" {
+			items = newestFirst(items)
+		}
 		fmt.Fprintf(os.Stderr, "trakt: restoring %d items to %s\n", len(items), endpoint)
 		restored, err := e.postFill(ctx, endpoint, items)
 		if err != nil {
@@ -301,7 +316,7 @@ func (e *Exporter) flushLists(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("list %q items: %w", slug, err)
 			}
-			b.add(plural, en)
+			b.add(plural, en, "") // rank order, no quota re-prioritization
 		}
 		items := b.flat()
 		restored, err := e.postFill(ctx, "/users/me/lists/"+id+"/items", items)

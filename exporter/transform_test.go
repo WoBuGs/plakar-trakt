@@ -119,9 +119,9 @@ func TestUnsupportedTypeFails(t *testing.T) {
 func TestFlatAndBuildBodyRoundtrip(t *testing.T) {
 	b := batch{}
 	for i := range 3 {
-		b.add("movies", entry{"n": json.RawMessage(fmt.Sprint(i))})
+		b.add("movies", entry{"n": json.RawMessage(fmt.Sprint(i))}, "")
 	}
-	b.add("episodes", entry{"n": json.RawMessage(`9999`)})
+	b.add("episodes", entry{"n": json.RawMessage(`9999`)}, "")
 
 	items := b.flat()
 	if len(items) != 4 {
@@ -134,6 +134,22 @@ func TestFlatAndBuildBodyRoundtrip(t *testing.T) {
 	body := buildBody(items[1:3])
 	if len(body["movies"]) != 2 || len(body["episodes"]) != 0 {
 		t.Errorf("buildBody = %v", body)
+	}
+}
+
+func TestNewestFirst(t *testing.T) {
+	items := []typedItem{
+		{"movies", entry{"n": json.RawMessage(`1`)}, "2019-06-05T21:00:00.000Z"},
+		{"movies", entry{"n": json.RawMessage(`2`)}, "2026-02-01T20:00:00.000Z"},
+		{"movies", entry{"n": json.RawMessage(`3`)}, ""}, // undated sinks last
+		{"movies", entry{"n": json.RawMessage(`4`)}, "2022-01-01T00:00:00.000Z"},
+	}
+	var got []string
+	for _, it := range newestFirst(items) {
+		got = append(got, string(it.e["n"]))
+	}
+	if fmt.Sprint(got) != "[2 4 1 3]" {
+		t.Errorf("newestFirst order = %v, want [2 4 1 3]", got)
 	}
 }
 

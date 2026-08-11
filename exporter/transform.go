@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/wobugs/plakar-trakt/trakt"
@@ -82,35 +83,61 @@ var typePlural = map[string]string{
 type entry map[string]json.RawMessage
 
 // batch accumulates entries for one sync endpoint, keyed by plural type.
-type batch map[string][]entry
+type batch map[string][]typedItem
 
-func (b batch) add(plural string, e entry) {
-	b[plural] = append(b[plural], e)
+func (b batch) add(plural string, e entry, ts string) {
+	b[plural] = append(b[plural], typedItem{plural, e, ts})
 }
 
 func (b batch) size() int {
 	n := 0
-	for _, es := range b {
-		n += len(es)
+	for _, items := range b {
+		n += len(items)
 	}
 	return n
 }
 
+// quotaTimestamp names the GET-item field that dates an item for the
+// newest-first quota priority; endpoints absent here are rank-ordered.
+var quotaTimestamp = map[routeKind]string{
+	kindHistory: "watched_at",
+	kindRatings: "rated_at",
+}
+
+// collectionTimestamp returns the field dating a collection item.
+func collectionTimestamp(kind string) string {
+	if kind == "shows" {
+		return "last_collected_at"
+	}
+	return "collected_at"
+}
+
 // typedItem is one POST-body entry with its plural type key, kept flat so
-// batches can be split at arbitrary boundaries (free-tier cap filling).
+// batches can be split at arbitrary boundaries (free-tier cap filling). ts is
+// the item's timestamp used only to prioritize under a quota — never sent.
 type typedItem struct {
 	plural string
 	e      entry
+	ts     string
 }
 
 // flat returns the batch as an ordered list (snapshot order within each type).
 func (b batch) flat() []typedItem {
 	var out []typedItem
 	for _, plural := range []string{"movies", "shows", "seasons", "episodes"} {
-		for _, e := range b[plural] {
-			out = append(out, typedItem{plural, e})
-		}
+		out = append(out, b[plural]...)
 	}
+	return out
+}
+
+// newestFirst reorders items so the most recent timestamps come first (stable;
+// items without a timestamp sink to the end). Used for the timestamped
+// endpoints so that under a free-tier quota the recent profile survives —
+// rank-ordered data (watchlist, favorites, lists) is never passed through it.
+func newestFirst(items []typedItem) []typedItem {
+	out := make([]typedItem, len(items))
+	copy(out, items)
+	sort.SliceStable(out, func(a, b int) bool { return out[a].ts > out[b].ts })
 	return out
 }
 
