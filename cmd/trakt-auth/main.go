@@ -29,10 +29,12 @@ func usage() {
   trakt-auth login   --client-id ID --client-secret SECRET [--token-file PATH] [--api-url URL]
   trakt-auth status  [--token-file PATH] [--api-url URL]
   trakt-auth refresh [--token-file PATH] [--api-url URL]
+  trakt-auth logout  [--token-file PATH] [--api-url URL]
 
 login    authorize this machine via the Trakt device flow and write the token file
 status   show the authenticated user and token expiry
 refresh  force one token rotation (mostly for testing the refresh chain)
+logout   revoke the access token on Trakt's side and delete the token file
 
 The token file defaults to ~/.config/plakar-trakt/token.json.
 
@@ -82,6 +84,8 @@ func run() error {
 		}
 		fmt.Println("token rotated")
 		return status(ctx, store)
+	case "logout":
+		return logout(ctx, hc, store, *apiURL)
 	default:
 		usage()
 		return fmt.Errorf("unknown subcommand %q", cmd)
@@ -118,6 +122,24 @@ func login(ctx context.Context, hc *http.Client, store *trakt.TokenStore, apiURL
 		return fmt.Errorf("token written to %s but verification failed: %w", store.Path, err)
 	}
 	fmt.Printf("Authorized as %s. Token written to %s (mode 0600).\n", user, store.Path)
+	return nil
+}
+
+func logout(ctx context.Context, hc *http.Client, store *trakt.TokenStore, apiURL string) error {
+	tok, err := store.Load()
+	if err != nil {
+		return err
+	}
+	if err := trakt.Revoke(ctx, hc, apiURL, tok); err != nil {
+		// The file still holds a live refresh token: keep it so the user can
+		// retry rather than leaving an unrevoked grant behind.
+		return fmt.Errorf("%w\ntoken file kept at %s, retry logout", err, store.Path)
+	}
+	if err := os.Remove(store.Path); err != nil {
+		return err
+	}
+	_ = os.Remove(store.Path + ".lock")
+	fmt.Printf("Token revoked and %s deleted.\n", store.Path)
 	return nil
 }
 

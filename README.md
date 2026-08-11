@@ -50,6 +50,12 @@ The token lands in `~/.config/plakar-trakt/token.json` by default
 It is self-contained (it also stores the client credentials), so no secret
 ever appears in the Plakar source configuration.
 
+`trakt-auth status` shows the authenticated user and expiry; `trakt-auth
+logout` revokes the token on Trakt's side and deletes the file. To handle
+several accounts (e.g. restoring into a test account), give each its own
+`--token-file` and point the plakar source/destination at it with
+`token_file=`.
+
 **Token lifecycle.** Trakt access tokens live 7 days and refresh tokens are
 single-use. The connector refreshes the token automatically ~48 h before
 expiry, rewriting the file atomically under a lock, so a scheduled backup that

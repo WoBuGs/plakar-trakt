@@ -57,6 +57,22 @@ func RequestDeviceCode(ctx context.Context, hc *http.Client, base, clientID stri
 	return &dc, nil
 }
 
+// Revoke invalidates the access token via POST /oauth/revoke.
+func Revoke(ctx context.Context, hc *http.Client, base string, tok *TokenState) error {
+	resp, data, err := postJSON(ctx, hc, base+"/oauth/revoke", map[string]string{
+		"token":         tok.AccessToken,
+		"client_id":     tok.ClientID,
+		"client_secret": tok.ClientSecret,
+	})
+	if err != nil {
+		return fmt.Errorf("revoke token: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("revoke token: status %d: %s", resp.StatusCode, bytes.TrimSpace(data))
+	}
+	return nil
+}
+
 // PollDeviceToken polls POST /oauth/device/token until the user approves the
 // device code, it expires, or ctx is cancelled. On success the returned state
 // carries the client credentials, ready to be saved by a TokenStore.
