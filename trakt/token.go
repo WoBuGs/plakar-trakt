@@ -107,6 +107,22 @@ func (s *TokenStore) Load() (*TokenState, error) {
 	return &t, nil
 }
 
+// LoadClient returns the client credentials stored in the token file without
+// requiring live tokens: an expired or consumed file still identifies the
+// application, so a new login can reuse it. A missing file yields an error
+// matching fs.ErrNotExist.
+func (s *TokenStore) LoadClient() (id, secret string, err error) {
+	data, err := os.ReadFile(s.Path)
+	if err != nil {
+		return "", "", err
+	}
+	var t TokenState
+	if err := json.Unmarshal(data, &t); err != nil {
+		return "", "", fmt.Errorf("parse token file %s: %w", s.Path, err)
+	}
+	return t.ClientID, t.ClientSecret, nil
+}
+
 // Save writes the state atomically with 0600 permissions: tmp file in the same
 // directory, fsync, rename over the target, fsync the directory.
 func (s *TokenStore) Save(t *TokenState) error {

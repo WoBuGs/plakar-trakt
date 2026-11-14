@@ -3,7 +3,9 @@ package trakt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,6 +102,32 @@ func TestSaveLoadRoundtripAndPerms(t *testing.T) {
 	}
 	if got.AccessToken != tok.AccessToken || got.RefreshToken != tok.RefreshToken || got.ClientID != tok.ClientID {
 		t.Errorf("roundtrip mismatch: got %+v want %+v", got, tok)
+	}
+}
+
+func TestLoadClientIgnoresTokens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token.json")
+	tok := baseState(time.Now().Add(-time.Hour)) // expired
+	tok.AccessToken, tok.RefreshToken = "", ""   // and consumed
+	writeState(t, path, tok)
+
+	store := &TokenStore{Path: path}
+	if _, err := store.Load(); err == nil {
+		t.Fatal("Load accepted a token file without tokens")
+	}
+	id, secret, err := store.LoadClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "cid" || secret != "csecret" {
+		t.Errorf("LoadClient = %q, %q; want cid, csecret", id, secret)
+	}
+}
+
+func TestLoadClientMissingFile(t *testing.T) {
+	store := &TokenStore{Path: filepath.Join(t.TempDir(), "absent.json")}
+	if _, _, err := store.LoadClient(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("LoadClient on a missing file: err = %v, want fs.ErrNotExist", err)
 	}
 }
 

@@ -5,14 +5,21 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"golang.org/x/term"
 
 	"github.com/wobugs/plakar-trakt/trakt"
 )
@@ -26,7 +33,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `usage:
-  trakt-auth login   --client-id ID --client-secret SECRET [--token-file PATH] [--api-url URL]
+  trakt-auth login   [--client-id ID] [--client-secret SECRET] [--token-file PATH] [--api-url URL]
   trakt-auth status  [--token-file PATH] [--api-url URL]
   trakt-auth refresh [--token-file PATH] [--api-url URL]
   trakt-auth logout  [--token-file PATH] [--api-url URL]
@@ -37,6 +44,10 @@ refresh  force one token rotation (mostly for testing the refresh chain)
 logout   revoke the access token on Trakt's side and delete the token file
 
 The token file defaults to ~/.config/plakar-trakt/token.json.
+
+login reuses the client id and secret stored in an existing token file, and
+prompts for whatever is still missing (the secret without echo), so neither
+has to appear on the command line.
 
 Create an application at https://trakt.tv/oauth/applications to obtain a
 client id and secret (any redirect URI works, the device flow ignores it).
@@ -93,9 +104,9 @@ func run() error {
 }
 
 func login(ctx context.Context, hc *http.Client, store *trakt.TokenStore, apiURL, clientID, clientSecret string) error {
-	if clientID == "" || clientSecret == "" {
-		usage()
-		return fmt.Errorf("--client-id and --client-secret are required for login")
+	clientID, clientSecret, err := resolveClient(clientID, clientSecret, store, terminalAsk(os.Stderr), os.Stdout)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(store.Path), 0o700); err != nil {
 		return err
@@ -123,6 +134,80 @@ func login(ctx context.Context, hc *http.Client, store *trakt.TokenStore, apiURL
 	}
 	fmt.Printf("Authorized as %s. Token written to %s (mode 0600).\n", user, store.Path)
 	return nil
+}
+
+// askFunc reads one value from the user; hidden values are not echoed.
+type askFunc func(prompt string, hidden bool) (string, error)
+
+// resolveClient picks the client credentials for login, field by field: the
+// flag, else the existing token file (re-authorization), else a prompt. The
+// stored secret is only reused alongside the stored id — another application
+// needs its own secret. ask is nil when stdin is not a terminal.
+func resolveClient(flagID, flagSecret string, store *trakt.TokenStore, ask askFunc, out io.Writer) (string, string, error) {
+	id, secret := flagID, flagSecret
+	if id == "" || secret == "" {
+		storedID, storedSecret, err := store.LoadClient()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", "", err
+		}
+		var reused []string
+		if id == "" && storedID != "" {
+			id = storedID
+			reused = append(reused, "client id")
+		}
+		if secret == "" && storedSecret != "" && id == storedID {
+			secret = storedSecret
+			reused = append(reused, "client secret")
+		}
+		if len(reused) > 0 {
+			fmt.Fprintf(out, "Reusing the %s stored in %s.\n", strings.Join(reused, " and "), store.Path)
+		}
+	}
+
+	if (id == "" || secret == "") && ask == nil {
+		return "", "", fmt.Errorf("client id or secret missing and stdin is not a terminal: pass --client-id and --client-secret")
+	}
+	if id == "" {
+		v, err := ask("Client ID: ", false)
+		if err != nil {
+			return "", "", err
+		}
+		id = strings.TrimSpace(v)
+	}
+	if secret == "" {
+		v, err := ask("Client secret: ", true)
+		if err != nil {
+			return "", "", err
+		}
+		secret = strings.TrimSpace(v)
+	}
+	if id == "" || secret == "" {
+		return "", "", fmt.Errorf("client id and secret cannot be empty")
+	}
+	return id, secret, nil
+}
+
+// terminalAsk prompts on out and reads from the terminal on stdin, or returns
+// nil when stdin is not a terminal (a script must pass the flags instead).
+func terminalAsk(out io.Writer) askFunc {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return nil
+	}
+	lines := bufio.NewReader(os.Stdin)
+	return func(prompt string, hidden bool) (string, error) {
+		fmt.Fprint(out, prompt)
+		if hidden {
+			b, err := term.ReadPassword(fd)
+			fmt.Fprintln(out)
+			return string(b), err
+		}
+		line, err := lines.ReadString('\n')
+		if err != nil && (!errors.Is(err, io.EOF) || line == "") {
+			return "", err
+		}
+		return line, nil
+	}
 }
 
 func logout(ctx context.Context, hc *http.Client, store *trakt.TokenStore, apiURL string) error {
