@@ -11,8 +11,8 @@ even daily backups nearly free.
 
 ## Requirements
 
-- Plakar ≥ v1.1.4
-- Go ≥ 1.25 (to build)
+- Plakar ≥ v1.1.5 (`pkg add -allow-unsigned`)
+- Go ≥ 1.26 (to build)
 - A Trakt API application: create one at
   <https://trakt.tv/oauth/applications> (any redirect URI works — the device
   flow ignores it) and note the client id and secret. **Since July 2026,
@@ -26,12 +26,14 @@ even daily backups nearly free.
 ## Install
 
 ```console
-$ git clone https://github.com/wobugs/plakar-trakt
+$ git clone https://github.com/WoBuGs/plakar-trakt
 $ cd plakar-trakt
-$ make install        # builds, packages (.ptar) and runs `plakar pkg add`
+$ make install        # builds, packages (.ptar) and runs `plakar pkg add -allow-unsigned`
 $ plakar pkg show
 trakt@v0.2.0
 ```
+
+A locally built package carries no signature, hence `-allow-unsigned`.
 
 ## Authorize
 
@@ -39,11 +41,22 @@ The plugins cannot interact with a terminal, so the initial OAuth device-flow
 authorization is done by the separate `trakt-auth` CLI (built by `make build`):
 
 ```console
-$ ./trakt-auth login --client-id <id> --client-secret <secret>
-Go to https://trakt.tv/activate and enter code: 1A2B3C4D
+$ ./trakt-auth login
+Client ID: <id>
+Client secret:
+Go to https://auth.trakt.tv/activate and enter code: 1A2B3C4D
 Waiting for authorization... (expires in 10m, polling every 5s)
 Authorized as <username>. Token written to /home/you/.config/plakar-trakt/token.json (mode 0600).
 ```
+
+The secret is read without echo, so it never appears on the command line or in
+the shell history. `--client-id` and `--client-secret` remain available for
+scripts; without a terminal, both are required.
+
+To re-authorize — after the token expired, or with a token file restored from
+an older backup, whose refresh token was already used — run `trakt-auth login`
+again with the same `--token-file`: it reuses the client credentials stored in
+the file and only asks for a new device code.
 
 The token lands in `~/.config/plakar-trakt/token.json` by default
 (`$XDG_CONFIG_HOME` is honored); pass `--token-file` to put it elsewhere.
@@ -58,13 +71,17 @@ several accounts (e.g. restoring into a test account), give each its own
 `token_file=`.
 
 **Token lifecycle.** Trakt access tokens live 7 days and refresh tokens are
-single-use. The connector refreshes the token automatically ~48 h before
-expiry, rewriting the file atomically under a lock, so a scheduled backup that
-runs at least once a week keeps the chain alive forever. Make sure the schedule
+single-use. The connector refreshes the token once it is within 48 h of
+expiry, rewriting the file atomically under a lock — but only when it runs.
+Schedule backups **at least every 48 hours, daily recommended**: with a weekly
+schedule, the run that follows a rotation lands right at the new token's
+expiry. Whether Trakt still honors a refresh token after its access token has
+expired is not verified, so do not count on it. Make sure the schedule
 actually fires while you are away: a user-level systemd timer, for instance,
 stops with your session unless you `loginctl enable-linger $USER`. If backups
-stop for longer than a week and the token expires, re-run `trakt-auth login`.
-`trakt-auth status` shows the current user and expiry.
+stop for longer than the token lifetime and the token expires, re-authorize
+with `trakt-auth login` as above. `trakt-auth status` shows the current user,
+the expiry and when the next refresh is due.
 
 ## Back up
 
@@ -179,6 +196,7 @@ The only supported location is `trakt://me` (the authenticated profile).
 $ make test                # unit tests (mocked API, no network)
 $ make e2e                 # in-process backup→restore round trip
 $ go run ./e2e/mock        # standalone fake Trakt API for manual plugin tests
+$ make validate            # manifest and schemas, with the official integrations' validator
 $ make reinstall           # rebuild + repackage + reinstall into plakar
 ```
 
