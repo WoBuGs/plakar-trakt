@@ -2,7 +2,7 @@ name: trakt
 display_name: Trakt.tv
 description: Backup and restore a Trakt.tv user profile (history, ratings, watchlist, collection, lists, and more).
 api_version: v1.1.0
-homepage: https://github.com/wobugs/plakar-trakt
+homepage: https://github.com/WoBuGs/plakar-trakt
 license: ISC
 tier: third-party
 tags: [api, media, trakt]

@@ -2,7 +2,8 @@ GO	= go
 EXT	=
 
 PLAKAR	= plakar
-VERSION	= v0.2.0
+VERSION	?= v0.2.0
+VALIDATOR_VERSION = v1.1.9
 
 all: build
 
@@ -18,8 +19,10 @@ package: build
 uninstall:
 	-${PLAKAR} pkg rm trakt
 
+# Locally built packages carry no signature: pkg add refuses them without
+# -allow-unsigned since Plakar 1.1.5.
 install: package
-	${PLAKAR} pkg add ./trakt_${VERSION}_*.ptar
+	${PLAKAR} pkg add -allow-unsigned ./trakt_${VERSION}_*.ptar
 
 reinstall: uninstall install
 
@@ -34,7 +37,12 @@ lint:
 
 check: test
 
-clean:
-	rm -f trakt-importer${EXT} trakt-exporter${EXT} trakt-auth${EXT} trakt_${VERSION}*.ptar
+# Manifest and connector schemas, checked by the validator of the official
+# integrations.
+validate:
+	${GO} run github.com/PlakarKorp/pkg/cmd/validator@${VALIDATOR_VERSION} -v repo .
 
-.PHONY: all build package uninstall install reinstall test e2e lint check clean
+clean:
+	rm -f trakt-importer${EXT} trakt-exporter${EXT} trakt-auth${EXT} trakt_*.ptar
+
+.PHONY: all build package uninstall install reinstall test e2e lint check validate clean
