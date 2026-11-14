@@ -2,7 +2,7 @@ GO	= go
 EXT	=
 
 PLAKAR	= plakar
-VERSION	?= v0.2.0
+VERSION	?= v0.2.1
 VALIDATOR_VERSION = v1.1.9
 
 all: build
