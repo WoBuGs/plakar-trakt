@@ -30,7 +30,7 @@ $ git clone https://github.com/WoBuGs/plakar-trakt
 $ cd plakar-trakt
 $ make install        # builds, packages (.ptar) and runs `plakar pkg add -allow-unsigned`
 $ plakar pkg show
-trakt@v0.2.1
+trakt@v0.2.2
 ```
 
 A locally built package carries no signature, hence `-allow-unsigned`.
@@ -203,6 +203,9 @@ $ make reinstall           # rebuild + repackage + reinstall into plakar
 Rate limiting: authenticated GETs are capped at 3/s (Trakt allows 1000 per
 5 minutes), writes at 1/s, with automatic handling of `429 Retry-After` and a
 single token refresh + retry on `401`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checks and releases, and
+[CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## License
 
