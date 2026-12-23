@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PlakarKorp/kloset/connectors"
+	integration "github.com/PlakarKorp/integration-sdk"
 
 	"github.com/wobugs/plakar-trakt/trakt"
 )
@@ -94,7 +94,7 @@ func runImport(t *testing.T, base string) *snapshot {
 	cfg.GetRPS = 10000
 	i := &Importer{cfg: cfg, client: trakt.NewClient(cfg)}
 
-	records := make(chan *connectors.Record)
+	records := make(chan *integration.Record)
 	snap := &snapshot{files: map[string]string{}, dirs: map[string]bool{}, errs: map[string]string{}}
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -125,7 +125,7 @@ func runImport(t *testing.T, base string) *snapshot {
 			}
 		}
 	}()
-	if err := i.Import(context.Background(), records, nil); err != nil {
+	if _, err := i.Import(context.Background(), records, nil); err != nil {
 		t.Fatalf("Import: %v", err)
 	}
 	wg.Wait()

@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the connector version, reported in the User-Agent header.
-const Version = "v0.2.2"
+const Version = "v0.3.0"
 
 // DefaultBase is the production Trakt API endpoint.
 const DefaultBase = "https://api.trakt.tv"

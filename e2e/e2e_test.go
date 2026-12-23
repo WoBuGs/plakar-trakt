@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PlakarKorp/kloset/connectors"
+	integration "github.com/PlakarKorp/integration-sdk"
 
 	"github.com/wobugs/plakar-trakt/e2e/mocktrakt"
 	"github.com/wobugs/plakar-trakt/exporter"
@@ -65,8 +65,8 @@ func TestRoundTrip(t *testing.T) {
 	}
 	defer exp.Close(ctx)
 
-	records := make(chan *connectors.Record)
-	results := make(chan *connectors.Result)
+	records := make(chan *integration.Record)
+	results := make(chan *integration.Result)
 
 	var wg sync.WaitGroup
 	var importErr, exportErr error
@@ -75,11 +75,11 @@ func TestRoundTrip(t *testing.T) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		importErr = imp.Import(ctx, records, nil)
+		_, importErr = imp.Import(ctx, records, nil)
 	}()
 	go func() {
 		defer wg.Done()
-		exportErr = exp.Export(ctx, records, results)
+		exportErr = exp.Export(ctx, nil, records, results)
 	}()
 	go func() {
 		defer wg.Done()

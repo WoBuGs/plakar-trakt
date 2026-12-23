@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+### Changed
+
+- Built with `integration-sdk` v1.1.5, like the official integrations: `go-kloset-sdk` is no longer
+  maintained. Snapshots, options and restores are unchanged, and the plugin drops two thirds of its
+  indirect dependencies
+- Go 1.26.10 or later is required to build
+
 ## [0.2.2] - 2026-12-23
 
 ### Security
@@ -61,7 +70,8 @@ First release.
 - Exporter: additive restore of a snapshot to a Trakt.tv account
 - `trakt-auth`: authorization through the OAuth device flow
 
-[Unreleased]: https://github.com/WoBuGs/plakar-trakt/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/WoBuGs/plakar-trakt/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/WoBuGs/plakar-trakt/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/WoBuGs/plakar-trakt/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/WoBuGs/plakar-trakt/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/WoBuGs/plakar-trakt/compare/v0.1.0...v0.2.0

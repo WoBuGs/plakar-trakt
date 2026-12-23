@@ -17,9 +17,8 @@ import (
 	"os"
 	"sort"
 
-	"github.com/PlakarKorp/kloset/connectors"
-	exp "github.com/PlakarKorp/kloset/connectors/exporter"
-	"github.com/PlakarKorp/kloset/location"
+	integration "github.com/PlakarKorp/integration-sdk"
+	"github.com/PlakarKorp/integration-sdk/location"
 
 	"github.com/wobugs/plakar-trakt/trakt"
 )
@@ -45,10 +44,10 @@ type Exporter struct {
 }
 
 func init() {
-	exp.Register("trakt", 0, NewExporter)
+	integration.RegisterExporter("trakt", 0, NewExporter)
 }
 
-func NewExporter(ctx context.Context, opts *connectors.Options, proto string, config map[string]string) (exp.Exporter, error) {
+func NewExporter(ctx context.Context, opts *integration.Options, proto string, config map[string]string) (integration.Exporter, error) {
 	cfg, err := trakt.ParseConfig(config)
 	if err != nil {
 		return nil, err
@@ -73,7 +72,7 @@ func (e *Exporter) Ping(ctx context.Context) error {
 
 func (e *Exporter) Close(ctx context.Context) error { return nil }
 
-func (e *Exporter) Export(ctx context.Context, records <-chan *connectors.Record, results chan<- *connectors.Result) error {
+func (e *Exporter) Export(ctx context.Context, meta map[string]string, records <-chan *integration.Record, results chan<- *integration.Result) error {
 	defer close(results)
 
 	for record := range records {

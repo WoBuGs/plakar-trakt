@@ -12,7 +12,7 @@ even daily backups nearly free.
 ## Requirements
 
 - Plakar ≥ v1.1.5 (`pkg add -allow-unsigned`)
-- Go ≥ 1.26 (to build)
+- Go ≥ 1.26.10 (to build)
 - A Trakt API application: create one at
   <https://trakt.tv/oauth/applications> (any redirect URI works — the device
   flow ignores it) and note the client id and secret. **Since July 2026,
@@ -30,7 +30,7 @@ $ git clone https://github.com/WoBuGs/plakar-trakt
 $ cd plakar-trakt
 $ make install        # builds, packages (.ptar) and runs `plakar pkg add -allow-unsigned`
 $ plakar pkg show
-trakt@v0.2.2
+trakt@v0.3.0
 ```
 
 A locally built package carries no signature, hence `-allow-unsigned`.
