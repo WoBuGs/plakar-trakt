@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the tag against the versions of the sources
+        run: |
+          grep -qxF "const Version = \"$GITHUB_REF_NAME\"" trakt/config.go
+          grep -qE "^VERSION[[:space:]]*\?= ${GITHUB_REF_NAME//./\\.}\$" Makefile
+      - name: Extract the notes from the changelog
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            index($0, "## [" version "]") == 1 { found = 1; next }
+            /^## \[/ || /^\[[^]]*\]: / { found = 0 }
+            found' CHANGELOG.md > /tmp/notes.md
+          grep -q '[^[:space:]]' /tmp/notes.md
+      - run: make lint test e2e
+      - run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file /tmp/notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

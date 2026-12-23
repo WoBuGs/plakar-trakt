@@ -30,7 +30,7 @@ $ git clone https://github.com/WoBuGs/plakar-trakt
 $ cd plakar-trakt
 $ make install        # builds, packages (.ptar) and runs `plakar pkg add -allow-unsigned`
 $ plakar pkg show
-trakt@v0.2.1
+trakt@v0.2.2
 ```
 
 A locally built package carries no signature, hence `-allow-unsigned`.

@@ -57,4 +57,7 @@ fixed by building with a newer Go.
 1. Set the version in `Makefile` (`VERSION`), `trakt/config.go` (`Version`) and the `pkg show`
    example of the README; date the `Unreleased` section of `CHANGELOG.md`
 2. `make lint test e2e validate package`, then merge and wait for a green CI on `main`
-3. Tag `v<version>`, push the tag, and create the GitHub release from the changelog section
+3. Tag and push: `git tag v0.2.2 && git push origin v0.2.2`
+
+`release.yml` checks the tag against the sources, runs the tests, and creates the GitHub release from
+the changelog section. No package is attached: users build their own.
