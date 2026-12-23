@@ -204,6 +204,9 @@ Rate limiting: authenticated GETs are capped at 3/s (Trakt allows 1000 per
 5 minutes), writes at 1/s, with automatic handling of `429 Retry-After` and a
 single token refresh + retry on `401`.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checks and releases, and
+[CHANGELOG.md](CHANGELOG.md) for what changed.
+
 ## License
 
 ISC — see [LICENSE](LICENSE).
