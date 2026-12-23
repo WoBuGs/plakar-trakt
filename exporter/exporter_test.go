@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PlakarKorp/kloset/connectors"
-	"github.com/PlakarKorp/kloset/objects"
+	integration "github.com/PlakarKorp/integration-sdk"
 
 	"github.com/wobugs/plakar-trakt/trakt"
 )
@@ -134,22 +133,22 @@ func newTestExporter(t *testing.T, base string, restoreHistory bool) *Exporter {
 	return &Exporter{cfg: cfg, client: trakt.NewClient(cfg), sync: map[string]batch{}, lists: map[string]*pendingList{}}
 }
 
-func fileRecord(pathname, content string) *connectors.Record {
-	fi := objects.FileInfo{Lname: filepath.Base(pathname), Lsize: int64(len(content)), Lmode: 0o600, LmodTime: time.Unix(0, 0)}
-	return connectors.NewRecord(pathname, "", fi, nil, func() (io.ReadCloser, error) {
+func fileRecord(pathname, content string) *integration.Record {
+	fi := integration.FileInfo{Lname: filepath.Base(pathname), Lsize: int64(len(content)), Lmode: 0o600, LmodTime: time.Unix(0, 0)}
+	return integration.NewRecord(pathname, "", fi, nil, func() (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader(content)), nil
 	})
 }
 
-func dirRecord(pathname string) *connectors.Record {
-	fi := objects.FileInfo{Lname: filepath.Base(pathname), Lmode: os.ModeDir | 0o700, LmodTime: time.Unix(0, 0)}
-	return connectors.NewRecord(pathname, "", fi, nil, nil)
+func dirRecord(pathname string) *integration.Record {
+	fi := integration.FileInfo{Lname: filepath.Base(pathname), Lmode: os.ModeDir | 0o700, LmodTime: time.Unix(0, 0)}
+	return integration.NewRecord(pathname, "", fi, nil, nil)
 }
 
 func TestExportSkipsDirectories(t *testing.T) {
 	srv, posts := mockAPI(t)
 	e := newTestExporter(t, srv.URL, true)
-	results := runExport(t, e, []*connectors.Record{dirRecord("/sync"), dirRecord("/lists")})
+	results := runExport(t, e, []*integration.Record{dirRecord("/sync"), dirRecord("/lists")})
 	for _, r := range results {
 		if r.Err != nil {
 			t.Errorf("directory record failed: %v", r.Err)
@@ -162,11 +161,11 @@ func TestExportSkipsDirectories(t *testing.T) {
 
 // runExport feeds the records (in the given order) through Export and returns
 // the per-record results and the POSTs the mock received.
-func runExport(t *testing.T, e *Exporter, records []*connectors.Record) []*connectors.Result {
+func runExport(t *testing.T, e *Exporter, records []*integration.Record) []*integration.Result {
 	t.Helper()
-	in := make(chan *connectors.Record)
-	out := make(chan *connectors.Result)
-	var results []*connectors.Result
+	in := make(chan *integration.Record)
+	out := make(chan *integration.Result)
+	var results []*integration.Result
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -181,7 +180,7 @@ func runExport(t *testing.T, e *Exporter, records []*connectors.Record) []*conne
 		}
 		close(in)
 	}()
-	if err := e.Export(context.Background(), in, out); err != nil {
+	if err := e.Export(context.Background(), nil, in, out); err != nil {
 		t.Fatalf("Export: %v", err)
 	}
 	wg.Wait()
@@ -200,7 +199,7 @@ func TestExportRestoresAndOrders(t *testing.T) {
 	e := newTestExporter(t, srv.URL, true)
 
 	// Adversarial order: items before their list, history first.
-	results := runExport(t, e, []*connectors.Record{
+	results := runExport(t, e, []*integration.Record{
 		fileRecord("/sync/history/2026.json", historyJSON),
 		fileRecord("/lists/heists/items.json", listItems),
 		fileRecord("/settings.json", `{"user":{}}`),
@@ -244,7 +243,7 @@ func TestExportHistoryOptOut(t *testing.T) {
 	srv, posts := mockAPI(t)
 	e := newTestExporter(t, srv.URL, false)
 
-	runExport(t, e, []*connectors.Record{
+	runExport(t, e, []*integration.Record{
 		fileRecord("/sync/history/2026.json", historyJSON),
 		fileRecord("/sync/ratings.json", ratingsJSON),
 	})
@@ -263,7 +262,7 @@ func TestExportReusesExistingList(t *testing.T) {
 	srv, posts := mockAPI(t)
 	e := newTestExporter(t, srv.URL, true)
 
-	runExport(t, e, []*connectors.Record{
+	runExport(t, e, []*integration.Record{
 		fileRecord("/lists/existing/list.json", `{"name":"Existing","ids":{"trakt":1,"slug":"existing"}}`),
 		fileRecord("/lists/existing/items.json", listItems),
 	})
@@ -301,8 +300,8 @@ func TestExportEndpointFailureIsIsolated(t *testing.T) {
 	defer srv.Close()
 	e := newTestExporter(t, srv.URL, true)
 
-	in := make(chan *connectors.Record)
-	out := make(chan *connectors.Result)
+	in := make(chan *integration.Record)
+	out := make(chan *integration.Result)
 	go func() {
 		in <- fileRecord("/sync/collection/movies.json", `[{"collected_at":"2026-01-01T00:00:00.000Z","movie":{"ids":{"trakt":3}}}]`)
 		in <- fileRecord("/sync/ratings.json", ratingsJSON)
@@ -313,7 +312,7 @@ func TestExportEndpointFailureIsIsolated(t *testing.T) {
 		for range out {
 		}
 	}()
-	err := e.Export(context.Background(), in, out)
+	err := e.Export(context.Background(), nil, in, out)
 
 	if err == nil || !strings.Contains(err.Error(), "account limit exceeded") {
 		t.Errorf("Export error should surface the 420 hint, got: %v", err)
@@ -332,8 +331,8 @@ func TestExportFillsUpToQuota(t *testing.T) {
 	srv, _, added, accepted := cappedServer(t, 3)
 	e := newTestExporter(t, srv.URL, false)
 
-	in := make(chan *connectors.Record)
-	out := make(chan *connectors.Result)
+	in := make(chan *integration.Record)
+	out := make(chan *integration.Result)
 	go func() {
 		in <- fileRecord("/sync/collection/movies.json", collectionJSON(10))
 		close(in)
@@ -342,7 +341,7 @@ func TestExportFillsUpToQuota(t *testing.T) {
 		for range out {
 		}
 	}()
-	err := e.Export(context.Background(), in, out)
+	err := e.Export(context.Background(), nil, in, out)
 
 	if *added != 3 {
 		t.Errorf("restored %d items, want exactly the quota (3)", *added)
@@ -362,8 +361,8 @@ func TestExportOnLimitFailIsAtomic(t *testing.T) {
 	e := newTestExporter(t, srv.URL, false)
 	e.cfg.OnLimit = "fail"
 
-	in := make(chan *connectors.Record)
-	out := make(chan *connectors.Result)
+	in := make(chan *integration.Record)
+	out := make(chan *integration.Result)
 	go func() {
 		in <- fileRecord("/sync/collection/movies.json", collectionJSON(10))
 		close(in)
@@ -372,7 +371,7 @@ func TestExportOnLimitFailIsAtomic(t *testing.T) {
 		for range out {
 		}
 	}()
-	err := e.Export(context.Background(), in, out)
+	err := e.Export(context.Background(), nil, in, out)
 
 	if *added != 0 {
 		t.Errorf("on_limit=fail restored %d items, want 0", *added)
@@ -389,7 +388,7 @@ func TestExportBadFileIsIsolated(t *testing.T) {
 	srv, posts := mockAPI(t)
 	e := newTestExporter(t, srv.URL, true)
 
-	results := runExport(t, e, []*connectors.Record{
+	results := runExport(t, e, []*integration.Record{
 		fileRecord("/sync/ratings.json", `{not json`),
 		fileRecord("/sync/watchlist.json", `[{"listed_at":"2026-03-03T00:00:00.000Z","type":"movie","movie":{"ids":{"trakt":12}}}]`),
 	})

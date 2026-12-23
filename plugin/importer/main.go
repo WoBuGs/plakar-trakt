@@ -3,11 +3,11 @@ package main
 import (
 	"os"
 
-	sdk "github.com/PlakarKorp/go-kloset-sdk"
+	"github.com/PlakarKorp/integration-sdk/server"
 
 	"github.com/wobugs/plakar-trakt/importer"
 )
 
 func main() {
-	sdk.EntrypointImporter(os.Args, importer.NewImporter)
+	server.EntrypointImporter(importer.NewImporter, os.Args)
 }

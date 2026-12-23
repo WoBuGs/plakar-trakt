@@ -16,10 +16,8 @@ import (
 	"path"
 	"time"
 
-	"github.com/PlakarKorp/kloset/connectors"
-	imp "github.com/PlakarKorp/kloset/connectors/importer"
-	"github.com/PlakarKorp/kloset/location"
-	"github.com/PlakarKorp/kloset/objects"
+	integration "github.com/PlakarKorp/integration-sdk"
+	"github.com/PlakarKorp/integration-sdk/location"
 
 	"github.com/wobugs/plakar-trakt/trakt"
 )
@@ -30,10 +28,10 @@ type Importer struct {
 }
 
 func init() {
-	imp.Register("trakt", 0, NewImporter)
+	integration.RegisterImporter("trakt", 0, NewImporter)
 }
 
-func NewImporter(ctx context.Context, opts *connectors.Options, proto string, config map[string]string) (imp.Importer, error) {
+func NewImporter(ctx context.Context, opts *integration.Options, proto string, config map[string]string) (integration.Importer, error) {
 	cfg, err := trakt.ParseConfig(config)
 	if err != nil {
 		return nil, err
@@ -55,7 +53,7 @@ func (i *Importer) Close(ctx context.Context) error { return nil }
 
 // emitter sends file records, materializing ancestor directories on demand.
 type emitter struct {
-	records chan<- *connectors.Record
+	records chan<- *integration.Record
 	dirs    map[string]bool
 	start   time.Time
 }
@@ -72,23 +70,23 @@ func (e *emitter) dir(p string) {
 	if p == "/" {
 		name = "/"
 	}
-	fi := objects.FileInfo{
+	fi := integration.FileInfo{
 		Lname:    name,
 		Lmode:    os.ModeDir | 0o700,
 		LmodTime: e.start,
 	}
-	e.records <- connectors.NewRecord(p, "", fi, nil, nil)
+	e.records <- integration.NewRecord(p, "", fi, nil, nil)
 }
 
 func (e *emitter) file(p string, data []byte, mtime time.Time) {
 	e.dir(path.Dir(p))
-	fi := objects.FileInfo{
+	fi := integration.FileInfo{
 		Lname:    path.Base(p),
 		Lsize:    int64(len(data)),
 		Lmode:    0o600,
 		LmodTime: mtime,
 	}
-	e.records <- connectors.NewRecord(p, "", fi, nil,
+	e.records <- integration.NewRecord(p, "", fi, nil,
 		func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(data)), nil
 		})
@@ -96,14 +94,14 @@ func (e *emitter) file(p string, data []byte, mtime time.Time) {
 
 func (e *emitter) fail(p string, err error) {
 	fmt.Fprintf(os.Stderr, "trakt: %s: %v\n", p, err)
-	e.records <- connectors.NewError(p, err)
+	e.records <- integration.NewError(p, err)
 }
 
-func (i *Importer) Import(ctx context.Context, records chan<- *connectors.Record, results <-chan *connectors.Result) error {
+func (i *Importer) Import(ctx context.Context, records chan<- *integration.Record, results <-chan *integration.Result) (map[string]string, error) {
 	defer close(records)
 
 	if err := i.client.EnsureFresh(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	start := time.Now()
 	e := &emitter{records: records, dirs: make(map[string]bool), start: start}
@@ -112,7 +110,7 @@ func (i *Importer) Import(ctx context.Context, records chan<- *connectors.Record
 	// probe: if it fails, the whole backup is hopeless.
 	var laRaw json.RawMessage
 	if err := i.client.Get(ctx, "/sync/last_activities", &laRaw); err != nil {
-		return fmt.Errorf("GET /sync/last_activities: %w", err)
+		return nil, fmt.Errorf("GET /sync/last_activities: %w", err)
 	}
 	activities := trakt.FlattenTimes(laRaw)
 	mtime := func(paths []string) time.Time { return trakt.MaxTime(activities, paths, start) }
@@ -126,7 +124,7 @@ func (i *Importer) Import(ctx context.Context, records chan<- *connectors.Record
 
 	for _, s := range trakt.Sections {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		data, err := i.fetchSection(ctx, s)
 		if err != nil {
@@ -138,7 +136,7 @@ func (i *Importer) Import(ctx context.Context, records chan<- *connectors.Record
 
 	i.importHistory(ctx, e, mtime([]string{"movies.watched_at", "episodes.watched_at"}))
 	i.importLists(ctx, e, mtime([]string{"lists.updated_at"}))
-	return ctx.Err()
+	return nil, ctx.Err()
 }
 
 func (i *Importer) fetchSection(ctx context.Context, s trakt.Section) ([]byte, error) {

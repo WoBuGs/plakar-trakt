@@ -46,8 +46,8 @@ plakar at @bench restore -to @mock "$(plakar at @bench ls -latest | awk '{print 
 
 ## Dependencies
 
-Dependabot opens weekly pull requests, a week after a release at the earliest. The `PlakarKorp`
-modules only receive patch updates: minor versions follow the official integrations, by hand.
+Dependabot opens weekly pull requests, a week after a release at the earliest. `integration-sdk`
+only receives patch updates: minor versions follow the official integrations, by hand.
 
 `govulncheck ./...` tells which vulnerabilities the code can reach. The standard library ones are
 fixed by building with a newer Go.
@@ -57,7 +57,7 @@ fixed by building with a newer Go.
 1. Set the version in `Makefile` (`VERSION`), `trakt/config.go` (`Version`) and the `pkg show`
    example of the README; date the `Unreleased` section of `CHANGELOG.md`
 2. `make lint test e2e validate package`, then merge and wait for a green CI on `main`
-3. Tag and push: `git tag v0.2.2 && git push origin v0.2.2`
+3. Tag and push: `git tag v0.3.0 && git push origin v0.3.0`
 
 `release.yml` checks the tag against the sources, runs the tests, and creates the GitHub release from
 the changelog section. No package is attached: users build their own.
